@@ -1,0 +1,6 @@
+{
+  "name": "Checklist Dent",
+  "description": "Asistente inteligente y organizador clínico para estudiantes de odontología. Gestiona calendarios clínicos, checklists de materiales e identidad digital.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
