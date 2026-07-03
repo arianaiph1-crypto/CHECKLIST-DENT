@@ -23,6 +23,9 @@ class DentalViewModel(application: Application) : AndroidViewModel(application) 
     val allEvents: StateFlow<List<Event>>
     val distinctTreatments: StateFlow<List<String>>
     val studentIdentity: StateFlow<StudentIdentity?>
+    val patientRecords: StateFlow<List<PatientRecord>>
+    val localTasks: StateFlow<List<LocalTask>>
+    val allChecklistItems: StateFlow<List<ChecklistItem>>
 
     private val _selectedEventId = MutableStateFlow<Int?>(null)
     val selectedEventId: StateFlow<Int?> = _selectedEventId.asStateFlow()
@@ -49,7 +52,10 @@ class DentalViewModel(application: Application) : AndroidViewModel(application) 
     val themeMode: StateFlow<String> = _themeMode.asStateFlow()
 
     fun setThemeMode(mode: String) {
-        _themeMode.value = mode
+        viewModelScope.launch {
+            val current = repository.getUserPreferenceOnce() ?: UserPreference()
+            repository.updateUserPreference(current.copy(themeMode = mode))
+        }
     }
 
     // Selected Language: "ES" (Spanish), "EN" (English), "PT" (Portuguese)
@@ -57,7 +63,41 @@ class DentalViewModel(application: Application) : AndroidViewModel(application) 
     val appLanguage: StateFlow<String> = _appLanguage.asStateFlow()
 
     fun setAppLanguage(lang: String) {
-        _appLanguage.value = lang
+        viewModelScope.launch {
+            val current = repository.getUserPreferenceOnce() ?: UserPreference()
+            repository.updateUserPreference(current.copy(appLanguage = lang))
+        }
+    }
+
+    // New database-backed configurations (Big Data local)
+    private val _aiLevel = MutableStateFlow("Alta") // "Alta", "Media", "Desactivado"
+    val aiLevel: StateFlow<String> = _aiLevel.asStateFlow()
+
+    fun setAiLevel(level: String) {
+        viewModelScope.launch {
+            val current = repository.getUserPreferenceOnce() ?: UserPreference()
+            repository.updateUserPreference(current.copy(aiLevel = level))
+        }
+    }
+
+    private val _defaultDurationMinutes = MutableStateFlow(60)
+    val defaultDurationMinutes: StateFlow<Int> = _defaultDurationMinutes.asStateFlow()
+
+    fun setDefaultDurationMinutes(minutes: Int) {
+        viewModelScope.launch {
+            val current = repository.getUserPreferenceOnce() ?: UserPreference()
+            repository.updateUserPreference(current.copy(defaultDurationMinutes = minutes))
+        }
+    }
+
+    private val _lowStockThreshold = MutableStateFlow(3)
+    val lowStockThreshold: StateFlow<Int> = _lowStockThreshold.asStateFlow()
+
+    fun setLowStockThreshold(units: Int) {
+        viewModelScope.launch {
+            val current = repository.getUserPreferenceOnce() ?: UserPreference()
+            repository.updateUserPreference(current.copy(lowStockThreshold = units))
+        }
     }
 
     // Linked accounts configuration
@@ -84,21 +124,33 @@ class DentalViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun linkGoogleAccount(email: String) {
-        _linkedGoogleEmail.value = email
-        triggerGoogleSync() // Auto sync on connection!
+        viewModelScope.launch {
+            val current = repository.getUserPreferenceOnce() ?: UserPreference()
+            repository.updateUserPreference(current.copy(connectedGoogleEmail = email))
+            triggerGoogleSync() // Auto sync on connection!
+        }
     }
 
     fun unlinkGoogleAccount() {
-        _linkedGoogleEmail.value = null
-        _syncLogs.value = listOf("Google Calendar desvinculado.")
+        viewModelScope.launch {
+            val current = repository.getUserPreferenceOnce() ?: UserPreference()
+            repository.updateUserPreference(current.copy(connectedGoogleEmail = ""))
+            _syncLogs.value = listOf("Google Calendar desvinculado de Room.")
+        }
     }
 
     fun linkPhoneNumber(phone: String) {
-        _linkedPhoneNumber.value = phone
+        viewModelScope.launch {
+            val current = repository.getUserPreferenceOnce() ?: UserPreference()
+            repository.updateUserPreference(current.copy(connectedPhone = phone))
+        }
     }
 
     fun unlinkPhoneNumber() {
-        _linkedPhoneNumber.value = null
+        viewModelScope.launch {
+            val current = repository.getUserPreferenceOnce() ?: UserPreference()
+            repository.updateUserPreference(current.copy(connectedPhone = ""))
+        }
     }
 
     fun triggerGoogleSync() {
@@ -164,6 +216,30 @@ class DentalViewModel(application: Application) : AndroidViewModel(application) 
 
         studentIdentity = repository.studentIdentity
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
+
+        patientRecords = repository.allPatientRecords
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+        localTasks = repository.allLocalTasks
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+        allChecklistItems = repository.allChecklistItems
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+        // Collect local user configurations / preferences from database
+        viewModelScope.launch {
+            repository.userPreference.collect { prefs ->
+                if (prefs != null) {
+                    _themeMode.value = prefs.themeMode
+                    _appLanguage.value = prefs.appLanguage
+                    _aiLevel.value = prefs.aiLevel
+                    _defaultDurationMinutes.value = prefs.defaultDurationMinutes
+                    _lowStockThreshold.value = prefs.lowStockThreshold
+                    _linkedGoogleEmail.value = if (prefs.connectedGoogleEmail.isBlank()) null else prefs.connectedGoogleEmail
+                    _linkedPhoneNumber.value = if (prefs.connectedPhone.isBlank()) null else prefs.connectedPhone
+                }
+            }
+        }
 
         // Initialize defaults in database background thread
         viewModelScope.launch {
@@ -326,7 +402,7 @@ class DentalViewModel(application: Application) : AndroidViewModel(application) 
 
     // --- Student ID Profile Update ---
 
-    fun updateStudentIdentity(nombre: String, universidad: String, codigo: String, fechaVencimiento: String, fotoUrl: String) {
+    fun updateStudentIdentity(nombre: String, universidad: String, codigo: String, fechaVencimiento: String, fotoUrl: String, rol: String = "Estudiante") {
         viewModelScope.launch {
             repository.updateStudentIdentity(
                 StudentIdentity(
@@ -334,7 +410,8 @@ class DentalViewModel(application: Application) : AndroidViewModel(application) 
                     universidad = universidad,
                     codigo = codigo,
                     fechaVencimiento = fechaVencimiento,
-                    fotoUrl = fotoUrl
+                    fotoUrl = fotoUrl,
+                    rol = rol
                 )
             )
         }
@@ -524,6 +601,312 @@ class DentalViewModel(application: Application) : AndroidViewModel(application) 
             
             val formattedText = "Mañana tienes práctica de ${mainEvent.treatment} con el/la ${mainEvent.doctor} en la ${mainEvent.sede} (Aula/Lab: ${mainEvent.aula})."
             _tomorrowSummary.value = formattedText
+        }
+    }
+    // --- Patient Records (Citas & Datos de Pacientes) ---
+    fun addPatientRecord(record: PatientRecord) {
+        viewModelScope.launch {
+            repository.insertPatientRecord(record)
+        }
+    }
+
+    fun updatePatientRecord(record: PatientRecord) {
+        viewModelScope.launch {
+            repository.updatePatientRecord(record)
+        }
+    }
+
+    fun deletePatientRecord(record: PatientRecord) {
+        viewModelScope.launch {
+            repository.deletePatientRecord(record)
+        }
+    }
+
+    // --- Local Tasks (Tareas Clínicas) ---
+    fun addLocalTask(task: LocalTask) {
+        viewModelScope.launch {
+            repository.insertLocalTask(task)
+        }
+    }
+
+    fun updateLocalTask(task: LocalTask) {
+        viewModelScope.launch {
+            repository.updateLocalTask(task)
+        }
+    }
+
+    fun deleteLocalTask(task: LocalTask) {
+        viewModelScope.launch {
+            repository.deleteLocalTask(task)
+        }
+    }
+
+    // --- Export & Import Backup Logic ---
+    suspend fun exportBackupJson(): String {
+        val json = org.json.JSONObject()
+
+        // 1. Events
+        val events = repository.getAllEventsList()
+        val eventsArray = org.json.JSONArray()
+        for (e in events) {
+            val obj = org.json.JSONObject()
+            obj.put("id", e.id)
+            obj.put("day", e.day)
+            obj.put("time", e.time)
+            obj.put("treatment", e.treatment)
+            obj.put("doctor", e.doctor)
+            obj.put("sede", e.sede)
+            obj.put("aula", e.aula)
+            obj.put("eventType", e.eventType)
+            obj.put("isSynced", e.isSynced)
+            obj.put("recurrence", e.recurrence)
+            obj.put("dateIso", e.dateIso)
+            eventsArray.put(obj)
+        }
+        json.put("events", eventsArray)
+
+        // 2. Treatment Materials
+        val materials = repository.getAllTreatmentMaterialsList()
+        val materialsArray = org.json.JSONArray()
+        for (m in materials) {
+            val obj = org.json.JSONObject()
+            obj.put("id", m.id)
+            obj.put("treatmentName", m.treatmentName)
+            obj.put("materialName", m.materialName)
+            materialsArray.put(obj)
+        }
+        json.put("treatment_materials", materialsArray)
+
+        // 3. Checklist Items
+        val checklistItems = repository.getAllChecklistItemsList()
+        val checklistArray = org.json.JSONArray()
+        for (c in checklistItems) {
+            val obj = org.json.JSONObject()
+            obj.put("id", c.id)
+            obj.put("eventId", c.eventId)
+            obj.put("materialName", c.materialName)
+            obj.put("isCompleted", c.isCompleted)
+            checklistArray.put(obj)
+        }
+        json.put("checklist_items", checklistArray)
+
+        // 4. Student Identity
+        val identity = repository.getStudentIdentityOnce()
+        if (identity != null) {
+            val obj = org.json.JSONObject()
+            obj.put("id", identity.id)
+            obj.put("nombre", identity.nombre)
+            obj.put("universidad", identity.universidad)
+            obj.put("codigo", identity.codigo)
+            obj.put("fechaVencimiento", identity.fechaVencimiento)
+            obj.put("fotoUrl", identity.fotoUrl)
+            obj.put("rol", identity.rol)
+            json.put("student_identity", obj)
+        }
+
+        // 5. User Preferences
+        val prefs = repository.getUserPreferenceOnce()
+        if (prefs != null) {
+            val obj = org.json.JSONObject()
+            obj.put("id", prefs.id)
+            obj.put("themeMode", prefs.themeMode)
+            obj.put("appLanguage", prefs.appLanguage)
+            obj.put("aiLevel", prefs.aiLevel)
+            obj.put("defaultDurationMinutes", prefs.defaultDurationMinutes)
+            obj.put("lowStockThreshold", prefs.lowStockThreshold)
+            obj.put("connectedGoogleEmail", prefs.connectedGoogleEmail)
+            obj.put("connectedPhone", prefs.connectedPhone)
+            obj.put("lastSyncTimestamp", prefs.lastSyncTimestamp)
+            json.put("user_preference", obj)
+        }
+
+        // 6. Patient Records
+        val patients = repository.getAllPatientRecordsList()
+        val patientsArray = org.json.JSONArray()
+        for (p in patients) {
+            val obj = org.json.JSONObject()
+            obj.put("id", p.id)
+            obj.put("name", p.name)
+            obj.put("phone", p.phone)
+            obj.put("treatmentType", p.treatmentType)
+            obj.put("appointmentTime", p.appointmentTime)
+            obj.put("urgency", p.urgency)
+            obj.put("observations", p.observations)
+            obj.put("isCompleted", p.isCompleted)
+            patientsArray.put(obj)
+        }
+        json.put("patient_records", patientsArray)
+
+        // 7. Local Tasks
+        val tasks = repository.getAllLocalTasksList()
+        val tasksArray = org.json.JSONArray()
+        for (t in tasks) {
+            val obj = org.json.JSONObject()
+            obj.put("id", t.id)
+            obj.put("title", t.title)
+            obj.put("isCompleted", t.isCompleted)
+            obj.put("dayName", t.dayName)
+            obj.put("notes", t.notes)
+            tasksArray.put(obj)
+        }
+        json.put("local_tasks", tasksArray)
+
+        return json.toString(4)
+    }
+
+    suspend fun importBackupJson(jsonString: String): Boolean {
+        return try {
+            val json = org.json.JSONObject(jsonString)
+
+            // 1. Events
+            val events = mutableListOf<Event>()
+            val eventsArray = json.optJSONArray("events")
+            if (eventsArray != null) {
+                for (i in 0 until eventsArray.length()) {
+                    val obj = eventsArray.getJSONObject(i)
+                    events.add(
+                        Event(
+                            id = obj.optInt("id", 0),
+                            day = obj.optString("day", ""),
+                            time = obj.optString("time", ""),
+                            treatment = obj.optString("treatment", ""),
+                            doctor = obj.optString("doctor", ""),
+                            sede = obj.optString("sede", ""),
+                            aula = obj.optString("aula", ""),
+                            eventType = obj.optString("eventType", "Práctica"),
+                            isSynced = obj.optBoolean("isSynced", false),
+                            recurrence = obj.optString("recurrence", "Único"),
+                            dateIso = obj.optString("dateIso", "")
+                        )
+                    )
+                }
+            }
+
+            // 2. Treatment Materials
+            val treatmentMaterials = mutableListOf<TreatmentMaterial>()
+            val tmArray = json.optJSONArray("treatment_materials")
+            if (tmArray != null) {
+                for (i in 0 until tmArray.length()) {
+                    val obj = tmArray.getJSONObject(i)
+                    treatmentMaterials.add(
+                        TreatmentMaterial(
+                            id = obj.optInt("id", 0),
+                            treatmentName = obj.optString("treatmentName", ""),
+                            materialName = obj.optString("materialName", "")
+                        )
+                    )
+                }
+            }
+
+            // 3. Checklist Items
+            val checklistItems = mutableListOf<ChecklistItem>()
+            val ciArray = json.optJSONArray("checklist_items")
+            if (ciArray != null) {
+                for (i in 0 until ciArray.length()) {
+                    val obj = ciArray.getJSONObject(i)
+                    checklistItems.add(
+                        ChecklistItem(
+                            id = obj.optInt("id", 0),
+                            eventId = obj.optInt("eventId", 0),
+                            materialName = obj.optString("materialName", ""),
+                            isCompleted = obj.optBoolean("isCompleted", false)
+                        )
+                    )
+                }
+            }
+
+            // 4. Student Identity
+            var identity: StudentIdentity? = null
+            val idObj = json.optJSONObject("student_identity")
+            if (idObj != null) {
+                identity = StudentIdentity(
+                    id = idObj.optInt("id", 1),
+                    nombre = idObj.optString("nombre", ""),
+                    universidad = idObj.optString("universidad", ""),
+                    codigo = idObj.optString("codigo", ""),
+                    fechaVencimiento = idObj.optString("fechaVencimiento", ""),
+                    fotoUrl = idObj.optString("fotoUrl", ""),
+                    rol = idObj.optString("rol", "Estudiante")
+                )
+            }
+
+            // 5. User Preferences
+            var preferences: UserPreference? = null
+            val prefObj = json.optJSONObject("user_preference")
+            if (prefObj != null) {
+                preferences = UserPreference(
+                    id = prefObj.optInt("id", 1),
+                    themeMode = prefObj.optString("themeMode", "LIGHT"),
+                    appLanguage = prefObj.optString("appLanguage", "ES"),
+                    aiLevel = prefObj.optString("aiLevel", "Alta"),
+                    defaultDurationMinutes = prefObj.optInt("defaultDurationMinutes", 60),
+                    lowStockThreshold = prefObj.optInt("lowStockThreshold", 3),
+                    connectedGoogleEmail = prefObj.optString("connectedGoogleEmail", ""),
+                    connectedPhone = prefObj.optString("connectedPhone", ""),
+                    lastSyncTimestamp = prefObj.optLong("lastSyncTimestamp", 0L)
+                )
+            }
+
+            // 6. Patient Records
+            val patientRecords = mutableListOf<PatientRecord>()
+            val prArray = json.optJSONArray("patient_records")
+            if (prArray != null) {
+                for (i in 0 until prArray.length()) {
+                    val obj = prArray.getJSONObject(i)
+                    patientRecords.add(
+                        PatientRecord(
+                            id = obj.optInt("id", 0),
+                            name = obj.optString("name", ""),
+                            phone = obj.optString("phone", ""),
+                            treatmentType = obj.optString("treatmentType", ""),
+                            appointmentTime = obj.optString("appointmentTime", ""),
+                            urgency = obj.optString("urgency", "Media"),
+                            observations = obj.optString("observations", ""),
+                            isCompleted = obj.optBoolean("isCompleted", false)
+                        )
+                    )
+                }
+            }
+
+            // 7. Local Tasks
+            val localTasks = mutableListOf<LocalTask>()
+            val ltArray = json.optJSONArray("local_tasks")
+            if (ltArray != null) {
+                for (i in 0 until ltArray.length()) {
+                    val obj = ltArray.getJSONObject(i)
+                    localTasks.add(
+                        LocalTask(
+                            id = obj.optInt("id", 0),
+                            title = obj.optString("title", ""),
+                            isCompleted = obj.optBoolean("isCompleted", false),
+                            dayName = obj.optString("dayName", ""),
+                            notes = obj.optString("notes", "")
+                        )
+                    )
+                }
+            }
+
+            repository.restoreBackup(
+                events = events,
+                treatmentMaterials = treatmentMaterials,
+                checklistItems = checklistItems,
+                identity = identity,
+                preferences = preferences,
+                patientRecords = patientRecords,
+                localTasks = localTasks
+            )
+            
+            if (events.isNotEmpty()) {
+                selectEvent(events.first().id)
+            } else {
+                _selectedEventId.value = null
+                _selectedEvent.value = null
+            }
+
+            true
+        } catch (e: Exception) {
+            Log.e("DentalViewModel", "Error restoring backup: ${e.message}", e)
+            false
         }
     }
 }

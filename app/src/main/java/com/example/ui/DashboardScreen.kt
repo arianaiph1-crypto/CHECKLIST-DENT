@@ -28,6 +28,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -39,21 +40,19 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import kotlinx.coroutines.launch
+import com.example.R
+import com.example.ui.theme.PoppinsFamily
+import com.example.ui.theme.InterFamily
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.layout.ContentScale
 import com.example.data.ChecklistItem
 import com.example.data.Event
 import com.example.data.StudentIdentity
-
-// Patient custom struct for Pantalla 4 persistence
-data class PatientRecord(
-    val id: Int,
-    val name: String,
-    val phone: String,
-    val treatmentType: String,
-    val appointmentTime: String,
-    val urgency: String, // "Alta", "Media", "Baja"
-    var observations: String,
-    val isCompleted: Boolean = false
-)
+import com.example.data.PatientRecord
+import com.example.data.LocalTask
 
 // Inventory custom item struct for Pantalla 5
 data class InventoryItem(
@@ -61,13 +60,6 @@ data class InventoryItem(
     val name: String,
     var quantity: Int,
     val criticalThreshold: Int = 3
-)
-
-// Custom task struct for local to-dos
-data class LocalTask(
-    val id: Int,
-    val title: String,
-    val isCompleted: Boolean = false
 )
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -96,10 +88,52 @@ fun DashboardScreen(
     // Dialog & Feedback States
     var showForgotPasswordDialog by remember { mutableStateOf(false) }
     val context = LocalContext.current
+    val coroutineScope = rememberCoroutineScope()
+
+    val createDocumentLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/json")
+    ) { uri ->
+        uri?.let {
+            coroutineScope.launch {
+                try {
+                    val jsonData = viewModel.exportBackupJson()
+                    context.contentResolver.openOutputStream(it)?.use { outputStream ->
+                        outputStream.write(jsonData.toByteArray())
+                    }
+                    Toast.makeText(context, "¡Copia de seguridad exportada correctamente!", Toast.LENGTH_LONG).show()
+                } catch (e: Exception) {
+                    Toast.makeText(context, "Error al escribir el archivo: ${e.message}", Toast.LENGTH_LONG).show()
+                }
+            }
+        }
+    }
+
+    val openDocumentLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        uri?.let {
+            try {
+                context.contentResolver.openInputStream(it)?.use { inputStream ->
+                    val content = inputStream.bufferedReader().use { reader -> reader.readText() }
+                    coroutineScope.launch {
+                        val success = viewModel.importBackupJson(content)
+                        if (success) {
+                            Toast.makeText(context, "¡Copia de seguridad restaurada correctamente!", Toast.LENGTH_LONG).show()
+                        } else {
+                            Toast.makeText(context, "Error al restaurar: Formato de archivo inválido o corrupto", Toast.LENGTH_LONG).show()
+                        }
+                    }
+                }
+            } catch (e: Exception) {
+                Toast.makeText(context, "Error al abrir el archivo de copia de seguridad: ${e.message}", Toast.LENGTH_LONG).show()
+            }
+        }
+    }
     
     // Collect Room States
     val studentIdentity by viewModel.studentIdentity.collectAsStateWithLifecycle()
     val allEvents by viewModel.allEvents.collectAsStateWithLifecycle()
+    val allChecklistItems by viewModel.allChecklistItems.collectAsStateWithLifecycle()
     val distinctTreatments by viewModel.distinctTreatments.collectAsStateWithLifecycle()
     val selectedEventId by viewModel.selectedEventId.collectAsStateWithLifecycle()
     val selectedEvent by viewModel.selectedEvent.collectAsStateWithLifecycle()
@@ -109,6 +143,9 @@ fun DashboardScreen(
     val tomorrowSummary by viewModel.tomorrowSummary.collectAsStateWithLifecycle()
     val themeMode by viewModel.themeMode.collectAsStateWithLifecycle()
     val appLanguage by viewModel.appLanguage.collectAsStateWithLifecycle()
+    val aiLevel by viewModel.aiLevel.collectAsStateWithLifecycle()
+    val defaultDurationMinutes by viewModel.defaultDurationMinutes.collectAsStateWithLifecycle()
+    val lowStockThreshold by viewModel.lowStockThreshold.collectAsStateWithLifecycle()
 
     val isGoogleSyncing by viewModel.isGoogleSyncing.collectAsStateWithLifecycle()
     val syncLogs by viewModel.syncLogs.collectAsStateWithLifecycle()
@@ -130,23 +167,11 @@ fun DashboardScreen(
     var newEventRecurrence by remember { mutableStateOf("Único") } // "Único", "Recurrente"
     var newEventDateIso by remember { mutableStateOf("2026-06-09") }
 
-    // Screen 4 Patient & Citas custom UI states
-    val localTasks = remember {
-        mutableStateListOf(
-            LocalTask(1, "Esterilizar el kit de exploración básico", false),
-            LocalTask(2, "Confirmar asistencia del paciente Juan Gómez", true),
-            LocalTask(3, "Subir notas de operatoria dental a la intranet", false)
-        )
-    }
+    // Screen 4 Patient & Citas collected from Room database via ViewModel
+    val localTasks by viewModel.localTasks.collectAsStateWithLifecycle()
     var newTaskTitle by remember { mutableStateOf("") }
 
-    val patientRecords = remember {
-        mutableStateListOf(
-            PatientRecord(1, "Juan Gómez", "987-654-321", "Endodoncia", "Lunes 09:00 AM", "Alta", "Presenta dolor agudo en primer molar superior. Requiere aislamiento absoluto."),
-            PatientRecord(2, "Clara Montes", "911-223-344", "Ortodoncia", "Martes 11:30 AM", "Media", "Control mensual de brackets metálicos. Ajuste de ligaduras."),
-            PatientRecord(3, "Roberto Díaz", "955-443-882", "Cirugía Bucal", "Jueves 03:00 PM", "Alta", "Extracción indicada de terceras molares retenidas. Revisar radiografía panorámica.")
-        )
-    }
+    val patientRecords by viewModel.patientRecords.collectAsStateWithLifecycle()
     
     var showAddPatientDialog by remember { mutableStateOf(false) }
     var newPatientName by remember { mutableStateOf("") }
@@ -187,7 +212,7 @@ fun DashboardScreen(
                             Text(
                                 "Checklist Dent",
                                 fontWeight = FontWeight.Black,
-                                fontFamily = FontFamily.SansSerif,
+                                fontFamily = PoppinsFamily,
                                 color = MaterialTheme.colorScheme.primary,
                                 fontSize = 21.sp
                             )
@@ -285,9 +310,15 @@ fun DashboardScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
-                .background(MaterialTheme.colorScheme.background)
+                .background(MaterialTheme.colorScheme.background),
+            contentAlignment = Alignment.TopCenter
         ) {
-            AnimatedContent(
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .widthIn(max = 680.dp)
+            ) {
+                AnimatedContent(
                 targetState = currentScreen,
                 transitionSpec = {
                     fadeIn(animationSpec = tween(220)) togetherWith fadeOut(animationSpec = tween(220))
@@ -343,12 +374,53 @@ fun DashboardScreen(
                         tomorrowSummary = tomorrowSummary,
                         chatHistory = assistantChat,
                         isAnalyzing = isAnalyzing,
+                        events = allEvents,
+                        allChecklistItems = allChecklistItems,
+                        patients = patientRecords,
                         onSendMessage = { viewModel.sendAssistantMessage(it) },
                         onNavigate = { currentScreen = it }
                     )
                     3 -> Screen3Calendar(
                         selectedDay = calendarSelectedDay,
-                        onDayChange = { calendarSelectedDay = it },
+                        onDayChange = { dayNum ->
+                            calendarSelectedDay = dayNum
+                            val mappedDay = when (dayNum) {
+                                25, 1, 8 -> "Lunes"
+                                26, 2, 9 -> "Martes"
+                                27, 3, 10 -> "Miércoles"
+                                28, 4, 11 -> "Jueves"
+                                29, 5, 12 -> "Viernes"
+                                30, 6, 13 -> "Sábado"
+                                31, 7, 14 -> "Domingo"
+                                else -> "Lunes"
+                            }
+                            val mappedDate = when (dayNum) {
+                                25 -> "2026-05-25"
+                                26 -> "2026-05-26"
+                                27 -> "2026-05-27"
+                                28 -> "2026-05-28"
+                                29 -> "2026-05-29"
+                                30 -> "2026-05-30"
+                                31 -> "2026-05-31"
+                                1 -> "2026-06-01"
+                                2 -> "2026-06-02"
+                                3 -> "2026-06-03"
+                                4 -> "2026-06-04"
+                                5 -> "2026-06-05"
+                                6 -> "2026-06-06"
+                                7 -> "2026-06-07"
+                                8 -> "2026-06-08"
+                                9 -> "2026-06-09"
+                                10 -> "2026-06-10"
+                                11 -> "2026-06-11"
+                                12 -> "2026-06-12"
+                                13 -> "2026-06-13"
+                                14 -> "2026-06-14"
+                                else -> "2026-06-01"
+                            }
+                            newEventDay = mappedDay
+                            newEventDateIso = mappedDate
+                        },
                         events = allEvents,
                         activeClinicPresetType = activeCalendarPresetTreatment,
                         onClinicPresetChange = { activeCalendarPresetTreatment = it },
@@ -404,7 +476,14 @@ fun DashboardScreen(
                             Toast.makeText(context, "Práctica/Curso eliminado de la agenda", Toast.LENGTH_SHORT).show()
                         },
                         selectedEventId = selectedEventId,
-                        onSelectEvent = { viewModel.selectEvent(it) }
+                        onSelectEvent = { viewModel.selectEvent(it) },
+                        patientRecords = patientRecords,
+                        localTasks = localTasks,
+                        onUpdatePatientRecord = { viewModel.updatePatientRecord(it) },
+                        onUpdateLocalTask = { viewModel.updateLocalTask(it) },
+                        checklistItems = checklistItems,
+                        onToggleChecklistItem = { viewModel.toggleChecklistItem(it) },
+                        onAddChecklistItem = { viewModel.addMaterialToCurrentEvent(it) }
                     )
                     4 -> Screen4PatientsAndTasks(
                         localTasks = localTasks,
@@ -412,17 +491,26 @@ fun DashboardScreen(
                         onNewTaskTitleChange = { newTaskTitle = it },
                         onAddTask = {
                             if (newTaskTitle.isNotBlank()) {
-                                localTasks.add(LocalTask(localTasks.size + 1, newTaskTitle, false))
+                                val activeDayName = when (calendarSelectedDay) {
+                                    25, 1, 8 -> "Lunes"
+                                    26, 2, 9 -> "Martes"
+                                    27, 3, 10 -> "Miércoles"
+                                    28, 4, 11 -> "Jueves"
+                                    29, 5, 12 -> "Viernes"
+                                    30, 6, 13 -> "Sábado"
+                                    31, 7, 14 -> "Domingo"
+                                    else -> "Lunes"
+                                }
+                                viewModel.addLocalTask(LocalTask(title = newTaskTitle, isCompleted = false, dayName = activeDayName))
                                 newTaskTitle = ""
                                 Toast.makeText(context, "Tarea añadida", Toast.LENGTH_SHORT).show()
                             }
                         },
-                        onToggleTask = { taskIdx ->
-                            val currentTask = localTasks[taskIdx]
-                            localTasks[taskIdx] = currentTask.copy(isCompleted = !currentTask.isCompleted)
+                        onToggleTask = { task ->
+                            viewModel.updateLocalTask(task.copy(isCompleted = !task.isCompleted))
                         },
-                        onDeleteTask = { taskIdx ->
-                            localTasks.removeAt(taskIdx)
+                        onDeleteTask = { task ->
+                            viewModel.deleteLocalTask(task)
                         },
                         patientRecords = patientRecords,
                         showAddPatientDialog = showAddPatientDialog,
@@ -441,9 +529,34 @@ fun DashboardScreen(
                         onNewPatientNotesChange = { newPatientNotes = it },
                         onSaveNewPatient = {
                             if (newPatientName.isNotBlank() && newPatientPhone.isNotBlank()) {
-                                patientRecords.add(
+                                val inputTime = newPatientTime.lowercase()
+                                val parsedDay = when {
+                                    inputTime.contains("lun") -> "Lunes"
+                                    inputTime.contains("mar") -> "Martes"
+                                    inputTime.contains("mié") || inputTime.contains("mie") -> "Miércoles"
+                                    inputTime.contains("jue") -> "Jueves"
+                                    inputTime.contains("vie") -> "Viernes"
+                                    inputTime.contains("sáb") || inputTime.contains("sab") -> "Sábado"
+                                    inputTime.contains("dom") -> "Domingo"
+                                    else -> "Lunes"
+                                }
+                                val parsedDateIso = when (parsedDay) {
+                                    "Lunes" -> "2026-06-01"
+                                    "Martes" -> "2026-06-02"
+                                    "Miércoles" -> "2026-06-03"
+                                    "Jueves" -> "2026-06-04"
+                                    "Viernes" -> "2026-06-05"
+                                    "Sábado" -> "2026-06-06"
+                                    "Domingo" -> "2026-06-07"
+                                    else -> "2026-06-01"
+                                }
+                                var parsedTime = newPatientTime.replace(parsedDay, "").replace(parsedDay.lowercase(), "").replace("-", "").replace(",", "").trim()
+                                if (parsedTime.isBlank()) {
+                                    parsedTime = "10:00 AM"
+                                }
+
+                                viewModel.addPatientRecord(
                                     PatientRecord(
-                                        id = patientRecords.size + 1,
                                         name = newPatientName,
                                         phone = newPatientPhone,
                                         treatmentType = newPatientTreatment,
@@ -452,11 +565,25 @@ fun DashboardScreen(
                                         observations = newPatientNotes
                                     )
                                 )
+                                
+                                // Automatically save to the clinical SQLite Calendar as well!
+                                viewModel.createEvent(
+                                    day = parsedDay,
+                                    time = parsedTime,
+                                    treatment = "Atención: $newPatientTreatment ($newPatientName)",
+                                    doctor = "Gravedad: $newPatientUrgency",
+                                    sede = "Clínica Dental Principal",
+                                    aula = "Pac: $newPatientPhone",
+                                    eventType = "Práctica",
+                                    recurrence = "Único",
+                                    dateIso = parsedDateIso
+                                )
+
                                 showAddPatientDialog = false
                                 newPatientName = ""
                                 newPatientPhone = ""
                                 newPatientNotes = ""
-                                Toast.makeText(context, "¡Cita y Paciente programados con éxito!", Toast.LENGTH_SHORT).show()
+                                Toast.makeText(context, "¡Cita registrada y guardada automáticamente en tu calendario local!", Toast.LENGTH_LONG).show()
                             } else {
                                 Toast.makeText(context, "Completa Nombre y Celular del paciente", Toast.LENGTH_SHORT).show()
                             }
@@ -468,13 +595,18 @@ fun DashboardScreen(
                             activePatientNotesText = patient?.observations ?: ""
                         },
                         activePatientNotesText = activePatientNotesText,
-                        onActivePatientNotesChange = { activePatientNotesText = it },
+                        onActivePatientNotesChange = { newText ->
+                            activePatientNotesText = newText
+                            val patient = patientRecords.find { it.id == selectedPatientForNotesId }
+                            if (patient != null) {
+                                viewModel.updatePatientRecord(patient.copy(observations = newText))
+                            }
+                        },
                         onSavePatientNotes = {
-                            val idx = patientRecords.indexOfFirst { it.id == selectedPatientForNotesId }
-                            if (idx != -1) {
-                                val currentPatient = patientRecords[idx]
-                                patientRecords[idx] = currentPatient.copy(observations = activePatientNotesText)
-                                Toast.makeText(context, "Observaciones guardadas con éxito", Toast.LENGTH_SHORT).show()
+                            val patient = patientRecords.find { it.id == selectedPatientForNotesId }
+                            if (patient != null) {
+                                viewModel.updatePatientRecord(patient.copy(observations = activePatientNotesText))
+                                Toast.makeText(context, "Observaciones guardadas con éxito y guardadas automáticamente en la base de datos local.", Toast.LENGTH_SHORT).show()
                             }
                         },
                         onBackToMenu = { currentScreen = 2 }
@@ -506,6 +638,20 @@ fun DashboardScreen(
                             Toast.makeText(context, "¡Gracias! Tu puntuación de ${customRatingStars} estrellas y sugerencias fueron enviadas a soporte.", Toast.LENGTH_LONG).show()
                             suggestionCommentsText = ""
                         },
+                        identity = studentIdentity,
+                        onUpdateIdentity = { nombre, universidad, rol, codigo, vencimiento, fotoUrl ->
+                            viewModel.updateStudentIdentity(nombre, universidad, codigo, vencimiento, fotoUrl, rol)
+                        },
+                        themeMode = themeMode,
+                        onThemeModeChange = { viewModel.setThemeMode(it) },
+                        aiLevel = aiLevel,
+                        onAiLevelChange = { viewModel.setAiLevel(it) },
+                        defaultDurationMinutes = defaultDurationMinutes,
+                        onDefaultDurationMinutesChange = { viewModel.setDefaultDurationMinutes(it) },
+                        lowStockThreshold = lowStockThreshold,
+                        onLowStockThresholdChange = { viewModel.setLowStockThreshold(it) },
+                        onExportBackup = { createDocumentLauncher.launch("checklist_dent_backup.json") },
+                        onImportBackup = { openDocumentLauncher.launch(arrayOf("application/json")) },
                         onBackToMenu = { currentScreen = 2 }
                     )
                 }
@@ -547,6 +693,7 @@ fun DashboardScreen(
             }
         }
     }
+}
 }
 
 // ==================== SCREEN 1: LOGIN & REGISTER WORKSPACE ====================
@@ -599,21 +746,13 @@ fun Screen1Login(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-            // Dental Icon Logo
-            Box(
-                modifier = Modifier
-                    .size(64.dp)
-                    .clip(CircleShape)
-                    .background(MaterialTheme.colorScheme.primaryContainer),
-                contentAlignment = Alignment.Center
-            ) {
-                Text("🦷", fontSize = 32.sp)
-            }
+            // Dental Icon Logo (Beautiful Vector Canvas Representation)
+            DentalLogo(modifier = Modifier.size(100.dp))
 
             Text(
                 "Checklist Dent",
                 fontWeight = FontWeight.Black,
-                fontFamily = FontFamily.SansSerif,
+                fontFamily = PoppinsFamily,
                 fontSize = 28.sp,
                 color = MaterialTheme.colorScheme.primary
             )
@@ -694,11 +833,11 @@ fun Screen1Login(
                 // Demo account reminder to log in easily
                 Text(
                     "Usuario Demo rápido: Ingresa cualquier correo electrónico e introduce cualquier contraseña.",
-                    fontSize = 10.sp,
-                    color = Color.Gray,
+                    fontSize = 12.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                     textAlign = TextAlign.Center,
-                    fontWeight = FontWeight.Light,
-                    lineHeight = 14.sp
+                    fontWeight = FontWeight.Medium,
+                    lineHeight = 16.sp
                 )
             } else {
                 // REGISTER FLOW FIELDS
@@ -783,6 +922,9 @@ fun Screen2Dashboard(
     tomorrowSummary: String,
     chatHistory: List<ChatMessage>,
     isAnalyzing: Boolean,
+    events: List<Event>,
+    allChecklistItems: List<ChecklistItem>,
+    patients: List<PatientRecord>,
     onSendMessage: (String) -> Unit,
     onNavigate: (Int) -> Unit
 ) {
@@ -796,45 +938,96 @@ fun Screen2Dashboard(
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
         // Dynamic Customer Greeting (Corta pero más dinámica y para estudiantes)
-        val doctorGreeting = identity?.nombre ?: "Doctora de Odontología"
-        val clinicLabel = identity?.universidad ?: "Facultad de Odontología"
-        
+        // --- HEADER CARD DE PRESENTACIÓN CLÍNICA (Requirement 3 & 4) ---
         Card(
             modifier = Modifier.fillMaxWidth(),
-            colors = CardDefaults.cardColors(
-                containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.4f)
-            ),
-            shape = RoundedCornerShape(16.dp)
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+            shape = RoundedCornerShape(16.dp),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
         ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(16.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                // Background Hero Banner (Requirement 3)
                 Box(
                     modifier = Modifier
-                        .size(54.dp)
-                        .clip(CircleShape)
-                        .background(MaterialTheme.colorScheme.primary),
-                    contentAlignment = Alignment.Center
+                        .fillMaxWidth()
+                        .height(130.dp)
                 ) {
-                    Text("👩‍⚕️", fontSize = 28.sp)
+                    Image(
+                        painter = painterResource(id = R.drawable.img_hero_banner_1782968985492),
+                        contentDescription = "Clínica Dental Banner",
+                        modifier = Modifier.fillMaxSize(),
+                        contentScale = ContentScale.Crop
+                    )
+                    // Semi-transparent overlay for a sleek premium look
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(Color.Black.copy(alpha = 0.25f))
+                    )
                 }
-                
-                Column {
-                    Text(
-                        "¡Llegó la hora, Dra. $doctorGreeting!",
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 17.sp,
-                        color = MaterialTheme.colorScheme.primary
-                    )
-                    Text(
-                        "$clinicLabel • Estudiante del Futuro 🚀",
-                        fontSize = 12.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+
+                // Profile overlapping and Info section
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(14.dp)
+                ) {
+                    // Profile Photo (Requirement 4)
+                    val fotoUrl = identity?.fotoUrl
+                    val hasUrl = !fotoUrl.isNullOrBlank() && (fotoUrl.startsWith("http://") || fotoUrl.startsWith("https://"))
+                    val isLocalGenerated = !fotoUrl.isNullOrBlank() && (fotoUrl.contains("img_profile_avatar") || fotoUrl == "img_profile_avatar_1782968998129")
+
+                    Box(
+                        modifier = Modifier
+                            .size(68.dp)
+                            .clip(CircleShape)
+                            .border(3.dp, MaterialTheme.colorScheme.surface, CircleShape) // Ring border
+                            .background(MaterialTheme.colorScheme.primaryContainer),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        if (hasUrl) {
+                            coil.compose.AsyncImage(
+                                model = fotoUrl,
+                                contentDescription = "Foto de perfil",
+                                modifier = Modifier.fillMaxSize(),
+                                contentScale = ContentScale.Crop
+                            )
+                        } else if (isLocalGenerated || fotoUrl == "img_profile_avatar_1782968998129") {
+                            Image(
+                                painter = painterResource(id = R.drawable.img_profile_avatar_1782968998129),
+                                contentDescription = "Foto de perfil",
+                                modifier = Modifier.fillMaxSize(),
+                                contentScale = ContentScale.Crop
+                            )
+                        } else {
+                            // Falling back to clinical emoji
+                            Text(if (identity?.rol == "Doctora") "👩‍⚕️" else "🎓", fontSize = 34.sp)
+                        }
+                    }
+
+                    // Identity Texts
+                    val doctorGreeting = identity?.nombre ?: "Doctora de Odontología"
+                    val clinicLabel = identity?.universidad ?: "Facultad de Odontología"
+                    val isDoctor = identity?.rol == "Doctora"
+                    val greetingPrefix = if (isDoctor) "Dra. " else "Estudiante "
+                    val academicLabel = if (isDoctor) "Profesional Graduada 👩‍⚕️" else "Clínica en formación 🎓"
+
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "$greetingPrefix$doctorGreeting",
+                            fontWeight = FontWeight.Black,
+                            fontSize = 17.sp,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = "$clinicLabel • $academicLabel",
+                            fontSize = 11.5.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            fontWeight = FontWeight.Medium
+                        )
+                    }
                 }
             }
         }
@@ -863,6 +1056,294 @@ fun Screen2Dashboard(
                     lineHeight = 16.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
+            }
+        }
+
+        // --- PANEL DE RENDIMIENTO Y PROGRESO CLÍNICO ---
+        val checklistItemsByEvent = allChecklistItems.groupBy { it.eventId }
+        var completedChecklistsCount = 0
+        var totalChecklistsWithItems = 0
+        events.forEach { event ->
+            val items = checklistItemsByEvent[event.id] ?: emptyList()
+            if (items.isNotEmpty()) {
+                totalChecklistsWithItems++
+                if (items.all { it.isCompleted }) {
+                    completedChecklistsCount++
+                }
+            }
+        }
+        val checklistPercentage = if (totalChecklistsWithItems > 0) {
+            (completedChecklistsCount.toFloat() / totalChecklistsWithItems * 100).toInt()
+        } else {
+            0
+        }
+
+        val totalPatients = patients.size
+        val completedPatients = patients.count { it.isCompleted }
+        val pendingPatients = patients.filter { !it.isCompleted }
+        val patientCompletionPercentage = if (totalPatients > 0) {
+            (completedPatients.toFloat() / totalPatients * 100).toInt()
+        } else {
+            0
+        }
+
+        Card(
+            modifier = Modifier.fillMaxWidth().testTag("performance_dashboard_card"),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+            shape = RoundedCornerShape(16.dp),
+            border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.primaryContainer)
+        ) {
+            Column(
+                modifier = Modifier.padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                // Header of Dashboard Section (Title: 20-24sp)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text("📊", fontSize = 24.sp)
+                    Text(
+                        text = "Rendimiento y Progreso",
+                        fontSize = 20.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = Color(0xFF212121), // high-contrast black
+                        letterSpacing = 0.15.sp
+                    )
+                }
+
+                Text(
+                    text = "Monitorea tus listas de cotejo de instrumental y el cumplimiento de las citas odontológicas programadas.",
+                    fontSize = 14.sp,
+                    color = Color(0xFF555555),
+                    lineHeight = 18.sp
+                )
+
+                // Grid of 2 progress cards
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    // Left Card: Clinical Checklists (Listas de Cotejo)
+                    Card(
+                        modifier = Modifier.weight(1f).testTag("checklist_progress_card"),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.15f)),
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.3f))
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            Text(
+                                "Listas de Cotejo",
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.align(Alignment.Start)
+                            )
+
+                            // Circular Progress with percentage text in center
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier.size(72.dp).padding(4.dp)
+                            ) {
+                                CircularProgressIndicator(
+                                    progress = { checklistPercentage.toFloat() / 100f },
+                                    modifier = Modifier.fillMaxSize(),
+                                    color = MaterialTheme.colorScheme.primary,
+                                    strokeWidth = 6.dp,
+                                    trackColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.15f)
+                                )
+                                Text(
+                                    text = "$checklistPercentage%",
+                                    fontSize = 16.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color(0xFF212121)
+                                )
+                            }
+
+                            Text(
+                                text = "$completedChecklistsCount de $totalChecklistsWithItems listas listas",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = Color(0xFF555555),
+                                textAlign = TextAlign.Center
+                            )
+
+                            Button(
+                                onClick = { onNavigate(3) }, // Go to Calendar
+                                modifier = Modifier.fillMaxWidth().height(36.dp).testTag("go_to_checklists_btn"),
+                                colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
+                                contentPadding = PaddingValues(0.dp),
+                                shape = RoundedCornerShape(8.dp)
+                            ) {
+                                Text("Ver Listas", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
+
+                    // Right Card: Patients / Appointments
+                    Card(
+                        modifier = Modifier.weight(1f).testTag("appointments_progress_card"),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.15f)),
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.3f))
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            Text(
+                                "Citas Completadas",
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.secondary,
+                                modifier = Modifier.align(Alignment.Start)
+                            )
+
+                            // Circular Progress with percentage text in center
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier.size(72.dp).padding(4.dp)
+                            ) {
+                                CircularProgressIndicator(
+                                    progress = { patientCompletionPercentage.toFloat() / 100f },
+                                    modifier = Modifier.fillMaxSize(),
+                                    color = MaterialTheme.colorScheme.secondary,
+                                    strokeWidth = 6.dp,
+                                    trackColor = MaterialTheme.colorScheme.secondary.copy(alpha = 0.15f)
+                                )
+                                Text(
+                                    text = "$patientCompletionPercentage%",
+                                    fontSize = 16.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color(0xFF212121)
+                                )
+                            }
+
+                            Text(
+                                text = "$completedPatients de $totalPatients atendidos",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = Color(0xFF555555),
+                                textAlign = TextAlign.Center
+                            )
+
+                            Button(
+                                onClick = { onNavigate(4) }, // Go to Patients
+                                modifier = Modifier.fillMaxWidth().height(36.dp).testTag("go_to_appointments_btn"),
+                                colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.secondary),
+                                contentPadding = PaddingValues(0.dp),
+                                shape = RoundedCornerShape(8.dp)
+                            ) {
+                                Text("Ver Pacientes", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
+                }
+
+                // Upcoming Appointments Section (Subtitle: 16-18sp)
+                Text(
+                    text = "Próximas Citas Médicas",
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = Color(0xFF212121),
+                    modifier = Modifier.padding(top = 4.dp)
+                )
+
+                if (pendingPatients.isEmpty()) {
+                    Card(
+                        modifier = Modifier.fillMaxWidth(),
+                        colors = CardDefaults.cardColors(containerColor = Color(0xFFF9F9F9)),
+                        shape = RoundedCornerShape(8.dp),
+                        border = BorderStroke(1.dp, Color(0xFFEEEEEE))
+                    ) {
+                        Box(
+                            modifier = Modifier.fillMaxWidth().padding(16.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = "🎉 ¡No tienes citas pendientes! Buen trabajo hoy.",
+                                fontSize = 14.sp,
+                                color = Color.Gray,
+                                textAlign = TextAlign.Center
+                            )
+                        }
+                    }
+                } else {
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        pendingPatients.take(3).forEach { patient ->
+                            Card(
+                                modifier = Modifier.fillMaxWidth().testTag("upcoming_patient_item_${patient.id}"),
+                                colors = CardDefaults.cardColors(containerColor = Color(0xFFF9F9F9)),
+                                border = BorderStroke(1.dp, Color(0xFFEEEEEE)),
+                                shape = RoundedCornerShape(8.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().padding(12.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = patient.name,
+                                            fontSize = 14.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = Color(0xFF212121)
+                                        )
+                                        Text(
+                                            text = "${patient.treatmentType} • ${patient.phone}",
+                                            fontSize = 12.sp,
+                                            color = Color.Gray
+                                        )
+                                    }
+
+                                    Column(horizontalAlignment = Alignment.End) {
+                                        Box(
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(4.dp))
+                                                .background(
+                                                    when (patient.urgency) {
+                                                        "Alta" -> Color(0xFFFFEBEE)
+                                                        "Media" -> Color(0xFFFFF3E0)
+                                                        else -> Color(0xFFE8F5E9)
+                                                    }
+                                                )
+                                                .padding(horizontal = 6.dp, vertical = 2.dp)
+                                        ) {
+                                            Text(
+                                                text = patient.urgency,
+                                                fontSize = 11.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = when (patient.urgency) {
+                                                    "Alta" -> Color(0xFFC62828)
+                                                    "Media" -> Color(0xFFEF6C00)
+                                                    else -> Color(0xFF2E7D32)
+                                                }
+                                            )
+                                        }
+
+                                        Spacer(modifier = Modifier.height(4.dp))
+
+                                        Text(
+                                            text = patient.appointmentTime,
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = MaterialTheme.colorScheme.secondary
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
 
@@ -1033,103 +1514,6 @@ fun Screen2Dashboard(
                 }
             }
         }
-
-        // --- MENÚ PRINCIPAL NAVIDAD ---
-        Text(
-            "MENÚ PRINCIPAL",
-            fontWeight = FontWeight.Bold,
-            fontSize = 13.sp,
-            letterSpacing = 1.sp,
-            color = MaterialTheme.colorScheme.primary,
-            modifier = Modifier.padding(top = 4.dp)
-        )
-
-        // Menu buttons
-        Column(
-            verticalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            MenuNavigationItem(
-                title = "1. Calendario de Prácticas",
-                subtitle = "Control de clases, tratamientos del día y lista de instrumental por protocolo.",
-                iconText = "🗓️",
-                targetScreen = 3,
-                onNavigate = onNavigate
-            )
-
-            MenuNavigationItem(
-                title = "2. Gestión de Citas y Pacientes",
-                subtitle = "Lista de pacientes atendidos, citas agendadas, observaciones y tareas pendientes.",
-                iconText = "👥",
-                targetScreen = 4,
-                onNavigate = onNavigate
-            )
-
-            MenuNavigationItem(
-                title = "3. Inventario de Materiales",
-                subtitle = "Auditoría de insumos clínicos, plan de tratamiento y detección de stock crítico.",
-                iconText = "📦",
-                targetScreen = 5,
-                onNavigate = onNavigate
-            )
-
-            MenuNavigationItem(
-                title = "4. Soporte, Sugerencias y Puntuaciones",
-                subtitle = "Valore nuestra app, deje recomendaciones y resuelva dudas odontológicas.",
-                iconText = "⚙️",
-                targetScreen = 6,
-                onNavigate = onNavigate
-            )
-        }
-    }
-}
-
-@Composable
-fun MenuNavigationItem(
-    title: String,
-    subtitle: String,
-    iconText: String,
-    targetScreen: Int,
-    onNavigate: (Int) -> Unit
-) {
-    Card(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable { onNavigate(targetScreen) },
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
-    ) {
-        Row(
-            modifier = Modifier.padding(14.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(14.dp)
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(44.dp)
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(MaterialTheme.colorScheme.primaryContainer),
-                contentAlignment = Alignment.Center
-            ) {
-                Text(iconText, fontSize = 20.sp)
-            }
-            
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    title,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 13.sp,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
-                Text(
-                    subtitle,
-                    fontSize = 10.5.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    lineHeight = 14.sp
-                )
-            }
-            
-            Icon(Icons.Default.KeyboardArrowRight, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-        }
     }
 }
 
@@ -1176,7 +1560,14 @@ fun Screen3Calendar(
     onBackToMenu: () -> Unit,
     onDeleteEvent: () -> Unit,
     selectedEventId: Int?,
-    onSelectEvent: (Int) -> Unit
+    onSelectEvent: (Int) -> Unit,
+    patientRecords: List<PatientRecord>,
+    localTasks: List<LocalTask>,
+    onUpdatePatientRecord: (PatientRecord) -> Unit,
+    onUpdateLocalTask: (LocalTask) -> Unit,
+    checklistItems: List<ChecklistItem>,
+    onToggleChecklistItem: (ChecklistItem) -> Unit,
+    onAddChecklistItem: (String) -> Unit
 ) {
     var googleAccountInputText by remember { mutableStateOf("") }
 
@@ -1214,7 +1605,7 @@ fun Screen3Calendar(
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.2f))
         ) {
             Column(modifier = Modifier.padding(8.dp)) {
-                Text("Escala de Tiempo:", fontSize = 10.5.sp, color = Color.Gray, fontWeight = FontWeight.Bold, modifier = Modifier.padding(start = 4.dp, bottom = 4.dp))
+                Text("Escala de Tiempo:", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, fontWeight = FontWeight.Bold, modifier = Modifier.padding(start = 4.dp, bottom = 4.dp))
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -1246,13 +1637,60 @@ fun Screen3Calendar(
         // RENDER ACTIVE SCALE CALENDAR BOARD
         // ==========================================
         if (calendarScale == "Día") {
+            val getWeekdayForDay = { dayNum: Int ->
+                when (dayNum) {
+                    25, 1, 8 -> "Lunes"
+                    26, 2, 9 -> "Martes"
+                    27, 3, 10 -> "Miércoles"
+                    28, 4, 11 -> "Jueves"
+                    29, 5, 12 -> "Viernes"
+                    30, 6, 13 -> "Sábado"
+                    31, 7, 14 -> "Domingo"
+                    else -> "Lunes"
+                }
+            }
+            val getDateIsoForDay = { dayNum: Int ->
+                when (dayNum) {
+                    25 -> "2026-05-25"
+                    26 -> "2026-05-26"
+                    27 -> "2026-05-27"
+                    28 -> "2026-05-28"
+                    29 -> "2026-05-29"
+                    30 -> "2026-05-30"
+                    31 -> "2026-05-31"
+                    1 -> "2026-06-01"
+                    2 -> "2026-06-02"
+                    3 -> "2026-06-03"
+                    4 -> "2026-06-04"
+                    5 -> "2026-06-05"
+                    6 -> "2026-06-06"
+                    7 -> "2026-06-07"
+                    8 -> "2026-06-08"
+                    9 -> "2026-06-09"
+                    10 -> "2026-06-10"
+                    11 -> "2026-06-11"
+                    12 -> "2026-06-12"
+                    13 -> "2026-06-13"
+                    14 -> "2026-06-14"
+                    else -> "2026-06-01"
+                }
+            }
+
+            val selectedDayName = getWeekdayForDay(selectedDay)
+            val selectedDateIso = getDateIsoForDay(selectedDay)
+
             Card(
                 modifier = Modifier.fillMaxWidth(),
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
             ) {
                 Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("Agenda del Día Seleccionado (Lunes)", fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                    Text(
+                        text = "Agenda del Día: $selectedDayName ($selectedDay de ${if (selectedDay >= 25) "Mayo" else "Junio"} 2026)",
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 13.sp,
+                        color = MaterialTheme.colorScheme.primary
+                    )
                     
                     val hours = listOf("08:00 AM", "10:00 AM", "12:00 PM", "02:00 PM", "04:00 PM")
                     hours.forEach { hour ->
@@ -1261,9 +1699,21 @@ fun Screen3Calendar(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text(hour, fontSize = 9.5.sp, color = Color.Gray, modifier = Modifier.width(55.dp))
+                            Text(hour, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.width(68.dp))
                             
-                            val matchedEvents = events.filter { it.time.contains(hour.substring(0, 5)) || (hour.contains("08") && it.time.contains("08")) || (hour.contains("10") && it.time.contains("10")) }
+                            val matchedEvents = events.filter { ev ->
+                                val matchesHour = ev.time.contains(hour.substring(0, 5)) || 
+                                                 (hour.contains("08") && ev.time.contains("08")) || 
+                                                 (hour.contains("10") && ev.time.contains("10")) ||
+                                                 (hour.contains("12") && ev.time.contains("12")) ||
+                                                 (hour.contains("02") && ev.time.contains("02")) ||
+                                                 (hour.contains("04") && ev.time.contains("04"))
+                                
+                                val matchesDay = ev.day.equals(selectedDayName, ignoreCase = true) || 
+                                                 (ev.dateIso.isNotBlank() && ev.dateIso == selectedDateIso)
+                                
+                                matchesHour && matchesDay
+                            }
                             if (matchedEvents.isNotEmpty()) {
                                 Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                     matchedEvents.forEach { ev ->
@@ -1282,17 +1732,17 @@ fun Screen3Calendar(
                                         ) {
                                             Column {
                                                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                                    Text(if (isClass) "📚" else if (isHomework) "📝" else "🦷", fontSize = 11.sp)
+                                                    Text(if (isClass) "📚" else if (isHomework) "📝" else "🦷", fontSize = 13.sp)
                                                     Text(
                                                         text = ev.treatment,
                                                         fontWeight = FontWeight.Bold,
-                                                        fontSize = 11.sp,
+                                                        fontSize = 13.sp,
                                                         color = if (isClass) Color(0xFF0D47A1) else if (isHomework) Color(0xFFE65100) else Color(0xFF1B5E20)
                                                     )
                                                 }
-                                                Text("Docente: ${ev.doctor} • Sede: ${ev.sede} • Aula: ${ev.aula}", fontSize = 9.sp, color = Color.DarkGray)
+                                                Text("Docente: ${ev.doctor} • Sede: ${ev.sede} • Aula: ${ev.aula}", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, fontWeight = FontWeight.Medium)
                                                 if (ev.isSynced) {
-                                                    Text("⚡ Sincronizado en Google Calendar", fontSize = 8.sp, color = Color(0xFF1967D2), fontWeight = FontWeight.Bold)
+                                                    Text("⚡ Sincronizado en Google Calendar", fontSize = 11.sp, color = Color(0xFF1967D2), fontWeight = FontWeight.Bold)
                                                 }
                                             }
                                         }
@@ -1305,6 +1755,266 @@ fun Screen3Calendar(
                                         .height(1.dp)
                                         .background(MaterialTheme.colorScheme.outlineVariant)
                                 )
+                            }
+                        }
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(10.dp))
+
+            // --- SECCIÓN: CITAS DE PACIENTES PROGRAMADAS DIRECTAMENTE EN EL CALENDARIO ---
+            Text(
+                text = "📋 Citas de Pacientes ($selectedDayName)",
+                fontWeight = FontWeight.Bold,
+                fontSize = 14.sp,
+                color = MaterialTheme.colorScheme.primary
+            )
+
+            val dayPatients = patientRecords.filter { p ->
+                p.appointmentTime.contains(selectedDayName, ignoreCase = true)
+            }
+
+            var expandedPatientId by remember { mutableStateOf<Int?>(null) }
+
+            if (dayPatients.isEmpty()) {
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.3f))
+                ) {
+                    Text(
+                        "No hay citas de pacientes programadas para este día.",
+                        modifier = Modifier.padding(14.dp),
+                        fontSize = 13.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        fontWeight = FontWeight.Medium
+                    )
+                }
+            } else {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    dayPatients.forEach { patient ->
+                        val isExpanded = expandedPatientId == patient.id
+                        val badgeColor = when (patient.urgency) {
+                            "Alta" -> Color(0xFFD32F2F)
+                            "Media" -> Color(0xFFF57C00)
+                            else -> Color(0xFF388E3C)
+                        }
+
+                        Card(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { 
+                                    // Clicking opens annotations automatically (Requirement 6)
+                                    expandedPatientId = if (isExpanded) null else patient.id 
+                                },
+                            border = BorderStroke(1.dp, if (isExpanded) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant),
+                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+                        ) {
+                            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        Text("👤", fontSize = 16.sp)
+                                        Column {
+                                            Text(patient.name, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                                            Text("Tel: ${patient.phone}", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, fontWeight = FontWeight.Medium)
+                                        }
+                                    }
+                                    
+                                    // Urgency badge
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(6.dp))
+                                            .background(badgeColor.copy(alpha = 0.15f))
+                                            .border(1.dp, badgeColor.copy(alpha = 0.4f), RoundedCornerShape(6.dp))
+                                            .padding(horizontal = 8.dp, vertical = 2.dp)
+                                    ) {
+                                        Text(
+                                            "Urgencia: ${patient.urgency}",
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = badgeColor
+                                        )
+                                    }
+                                }
+
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    Text("🦷", fontSize = 13.sp)
+                                    Text("Tratamiento: ${patient.treatmentType} • Hora: ${patient.appointmentTime}", fontSize = 13.sp, fontWeight = FontWeight.Medium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+
+                                // Visualización de anotaciones directamente en el calendario (Requirement 1)
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.15f), RoundedCornerShape(8.dp))
+                                        .border(0.5.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(8.dp))
+                                        .padding(8.dp)
+                                ) {
+                                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Text(
+                                                "📝 Anotaciones / Notas Clínicas:",
+                                                fontSize = 12.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = MaterialTheme.colorScheme.primary
+                                            )
+                                            Text(
+                                                if (isExpanded) "Ocultar editor ▲" else "Seleccionar para editar ▼",
+                                                fontSize = 12.sp,
+                                                color = MaterialTheme.colorScheme.secondary,
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                        }
+                                        Text(
+                                            patient.observations.ifBlank { "Sin anotaciones clínicas registradas." },
+                                            fontSize = 13.sp,
+                                            lineHeight = 16.sp,
+                                            color = MaterialTheme.colorScheme.onSurface
+                                        )
+                                    }
+                                }
+
+                                // Interactive expanded notes editor that autosaves (Requirement 2 & 6)
+                                if (isExpanded) {
+                                    Spacer(modifier = Modifier.height(4.dp))
+                                    OutlinedTextField(
+                                        value = patient.observations,
+                                        onValueChange = { newText ->
+                                            // Auto-save: edit is saved automatically to DB
+                                            onUpdatePatientRecord(patient.copy(observations = newText))
+                                        },
+                                        label = { Text("Editar notas clínicas (Guardado automático ⚡)") },
+                                        textStyle = TextStyle(fontSize = 12.sp),
+                                        modifier = Modifier.fillMaxWidth(),
+                                        shape = RoundedCornerShape(8.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(10.dp))
+
+            // --- SECCIÓN: TAREAS CLÍNICAS JUNTO CON CITAS (Requirement 5) ---
+            Text(
+                text = "📌 Tareas Clínicas ($selectedDayName)",
+                fontWeight = FontWeight.Bold,
+                fontSize = 14.sp,
+                color = MaterialTheme.colorScheme.primary
+            )
+
+            val dayTasks = localTasks.filter { t ->
+                t.dayName.equals(selectedDayName, ignoreCase = true)
+            }
+
+            var expandedTaskId by remember { mutableStateOf<Int?>(null) }
+
+            if (dayTasks.isEmpty()) {
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.3f))
+                ) {
+                    Text(
+                        "No hay tareas clínicas asignadas para este día.",
+                        modifier = Modifier.padding(14.dp),
+                        fontSize = 11.5.sp,
+                        color = Color.Gray
+                    )
+                }
+            } else {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    dayTasks.forEach { task ->
+                        val isTaskExpanded = expandedTaskId == task.id
+                        Card(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { 
+                                    // Clicking opens annotations automatically (Requirement 6)
+                                    expandedTaskId = if (isTaskExpanded) null else task.id 
+                                },
+                            border = BorderStroke(1.dp, if (isTaskExpanded) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant),
+                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+                        ) {
+                            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        Checkbox(
+                                            checked = task.isCompleted,
+                                            onCheckedChange = { isChecked ->
+                                                onUpdateLocalTask(task.copy(isCompleted = isChecked))
+                                            }
+                                        )
+                                        Text(
+                                            task.title,
+                                            fontSize = 14.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = if (task.isCompleted) MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f) else MaterialTheme.colorScheme.onSurface,
+                                            textDecoration = if (task.isCompleted) androidx.compose.ui.text.style.TextDecoration.LineThrough else null
+                                        )
+                                    }
+                                    Text(
+                                        if (isTaskExpanded) "Ocultar anotaciones ▲" else "Ver/Editar anotaciones ▼",
+                                        fontSize = 12.sp,
+                                        color = MaterialTheme.colorScheme.secondary,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+
+                                // Visualización de anotaciones de tareas directamente (Requirement 1/5)
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.15f), RoundedCornerShape(8.dp))
+                                        .border(0.5.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(8.dp))
+                                        .padding(8.dp)
+                                ) {
+                                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                        Text(
+                                            "🗒️ Notas de la tarea:",
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = MaterialTheme.colorScheme.secondary
+                                        )
+                                        Text(
+                                            task.notes.ifBlank { "Sin notas específicas." },
+                                            fontSize = 11.sp,
+                                            color = MaterialTheme.colorScheme.onSurface
+                                        )
+                                    }
+                                }
+
+                                // Task Notes Editor (Requirement 6) with Autosave (Requirement 2)
+                                if (isTaskExpanded) {
+                                    Spacer(modifier = Modifier.height(4.dp))
+                                    OutlinedTextField(
+                                        value = task.notes,
+                                        onValueChange = { newText ->
+                                            onUpdateLocalTask(task.copy(notes = newText))
+                                        },
+                                        label = { Text("Notas de la tarea (Guardado automático ⚡)") },
+                                        textStyle = TextStyle(fontSize = 12.sp),
+                                        modifier = Modifier.fillMaxWidth(),
+                                        shape = RoundedCornerShape(8.dp)
+                                    )
+                                }
                             }
                         }
                     }
@@ -1415,10 +2125,49 @@ fun Screen3Calendar(
                             rowDays.forEach { dayNumber ->
                                 val isSelected = selectedDay == dayNumber
                                 
-                                // Highlight specific days manually to showcase contrast (classes, deliveries, practices)
-                                val isClassDay = dayNumber == 1 // Clase
-                                val isHomeworkDay = dayNumber == 9 // Entrega
-                                val isPracticeDay = dayNumber == 29 || dayNumber == 2 || dayNumber == 5 // Práctica
+                                val targetWeekday = when (dayNumber) {
+                                    25, 1, 8 -> "Lunes"
+                                    26, 2, 9 -> "Martes"
+                                    27, 3, 10 -> "Miércoles"
+                                    28, 4, 11 -> "Jueves"
+                                    29, 5, 12 -> "Viernes"
+                                    30, 6, 13 -> "Sábado"
+                                    31, 7, 14 -> "Domingo"
+                                    else -> "Lunes"
+                                }
+                                val targetDateIso = when (dayNumber) {
+                                    25 -> "2026-05-25"
+                                    26 -> "2026-05-26"
+                                    27 -> "2026-05-27"
+                                    28 -> "2026-05-28"
+                                    29 -> "2026-05-29"
+                                    30 -> "2026-05-30"
+                                    31 -> "2026-05-31"
+                                    1 -> "2026-06-01"
+                                    2 -> "2026-06-02"
+                                    3 -> "2026-06-03"
+                                    4 -> "2026-06-04"
+                                    5 -> "2026-06-05"
+                                    6 -> "2026-06-06"
+                                    7 -> "2026-06-07"
+                                    8 -> "2026-06-08"
+                                    9 -> "2026-06-09"
+                                    10 -> "2026-06-10"
+                                    11 -> "2026-06-11"
+                                    12 -> "2026-06-12"
+                                    13 -> "2026-06-13"
+                                    14 -> "2026-06-14"
+                                    else -> "2026-06-01"
+                                }
+                                
+                                val dayEvents = events.filter { ev ->
+                                    ev.day.equals(targetWeekday, ignoreCase = true) || 
+                                    (ev.dateIso.isNotBlank() && ev.dateIso == targetDateIso)
+                                }
+                                
+                                val isClassDay = dayEvents.any { it.eventType.contains("Clase", ignoreCase = true) }
+                                val isHomeworkDay = dayEvents.any { it.eventType.contains("Entrega", ignoreCase = true) }
+                                val isPracticeDay = dayEvents.any { it.eventType.contains("Práctica", ignoreCase = true) }
                                 
                                 Box(
                                     modifier = Modifier
@@ -1659,26 +2408,87 @@ fun Screen3Calendar(
                                 ) {
                                     Text(
                                         text = ev.eventType,
-                                        fontSize = 9.sp,
+                                        fontSize = 11.sp,
                                         color = if (isClass) Color(0xFF0D47A1) else if (isHomework) Color(0xFFE65100) else Color(0xFF1B5E20),
                                         fontWeight = FontWeight.Bold
                                     )
                                 }
                             }
-                            Text("Frecuencia: ${ev.recurrence} • Fecha: ${ev.dateIso.ifBlank { "2026-06" }}", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color.DarkGray)
-                            Text("Docente/Evaluador: ${ev.doctor} • Aula: ${ev.aula}", fontSize = 11.sp)
-                            Text("Día: ${ev.day} • Hora: ${ev.time} • ${ev.sede}", fontSize = 11.sp, color = Color.Gray)
+                            Text("Frecuencia: ${ev.recurrence} • Fecha: ${ev.dateIso.ifBlank { "2026-06" }}", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Color.DarkGray)
+                            Text("Docente/Evaluador: ${ev.doctor} • Aula: ${ev.aula}", fontSize = 13.sp)
+                            Text("Día: ${ev.day} • Hora: ${ev.time} • ${ev.sede}", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            
+                            if (isSelected) {
+                                Spacer(modifier = Modifier.height(8.dp))
+                                Text("📋 Lista de Materiales Requeridos:", fontWeight = FontWeight.Bold, fontSize = 12.sp, color = MaterialTheme.colorScheme.primary)
+                                if (checklistItems.isEmpty()) {
+                                    Text("No hay materiales añadidos aún. Escribe abajo para añadir uno.", fontSize = 11.sp, color = Color.Gray, modifier = Modifier.padding(vertical = 4.dp))
+                                } else {
+                                    Column(verticalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.padding(vertical = 4.dp)) {
+                                        checklistItems.forEach { item ->
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .clickable { onToggleChecklistItem(item) }
+                                                    .padding(vertical = 2.dp)
+                                            ) {
+                                                Checkbox(
+                                                    checked = item.isCompleted,
+                                                    onCheckedChange = { onToggleChecklistItem(item) },
+                                                    modifier = Modifier.size(36.dp)
+                                                )
+                                                Text(
+                                                    text = item.materialName,
+                                                    fontSize = 12.sp,
+                                                    color = if (item.isCompleted) Color.Gray else Color.Unspecified,
+                                                    textDecoration = if (item.isCompleted) TextDecoration.LineThrough else null
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                                
+                                var newMaterialName by remember(ev.id) { mutableStateOf("") }
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    OutlinedTextField(
+                                        value = newMaterialName,
+                                        onValueChange = { newMaterialName = it },
+                                        label = { Text("Añadir material...", fontSize = 11.sp) },
+                                        modifier = Modifier.weight(1f).height(50.dp),
+                                        textStyle = TextStyle(fontSize = 12.sp),
+                                        singleLine = true
+                                    )
+                                    Button(
+                                        onClick = {
+                                            if (newMaterialName.isNotBlank()) {
+                                                onAddChecklistItem(newMaterialName)
+                                                newMaterialName = ""
+                                            }
+                                        },
+                                        modifier = Modifier.height(50.dp)
+                                    ) {
+                                        Text("+", fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                                    }
+                                }
+                                Spacer(modifier = Modifier.height(8.dp))
+                            }
                             
                             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                                 if (ev.isSynced) {
                                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
-                                        Text("⚡", fontSize = 10.sp)
-                                        Text("Sincronizado con Google Calendar", fontSize = 9.sp, color = Color(0xFF1967D2), fontWeight = FontWeight.Bold)
+                                        Text("⚡", fontSize = 12.sp)
+                                        Text("Sincronizado con Google Calendar", fontSize = 12.sp, color = Color(0xFF1967D2), fontWeight = FontWeight.Bold)
                                     }
                                 } else {
                                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
-                                        Text("⏳", fontSize = 10.sp)
-                                        Text("Local (Haz clic en Sincronizar)", fontSize = 9.sp, color = Color.Gray)
+                                        Text("⏳", fontSize = 12.sp)
+                                        Text("Local (Haz clic en Sincronizar)", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                     }
                                 }
 
@@ -1843,8 +2653,8 @@ fun Screen4PatientsAndTasks(
     newTaskTitle: String,
     onNewTaskTitleChange: (String) -> Unit,
     onAddTask: () -> Unit,
-    onToggleTask: (Int) -> Unit,
-    onDeleteTask: (Int) -> Unit,
+    onToggleTask: (LocalTask) -> Unit,
+    onDeleteTask: (LocalTask) -> Unit,
     patientRecords: List<PatientRecord>,
     showAddPatientDialog: Boolean,
     onToggleAddPatientDialog: (Boolean) -> Unit,
@@ -1920,7 +2730,7 @@ fun Screen4PatientsAndTasks(
 
                 // Render local tasks
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    localTasks.forEachIndexed { idx, t ->
+                    localTasks.forEach { t ->
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -1933,7 +2743,7 @@ fun Screen4PatientsAndTasks(
                             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
                                 Checkbox(
                                     checked = t.isCompleted,
-                                    onCheckedChange = { onToggleTask(idx) }
+                                    onCheckedChange = { onToggleTask(t) }
                                 )
                                 Text(
                                     t.title,
@@ -1944,7 +2754,7 @@ fun Screen4PatientsAndTasks(
                                     color = if (t.isCompleted) Color.Gray else MaterialTheme.colorScheme.onSurface
                                 )
                             }
-                            IconButton(onClick = { onDeleteTask(idx) }, modifier = Modifier.size(24.dp)) {
+                            IconButton(onClick = { onDeleteTask(t) }, modifier = Modifier.size(24.dp)) {
                                 Icon(Icons.Default.Delete, contentDescription = "Eliminar tarea", tint = Color.LightGray, modifier = Modifier.size(16.dp))
                             }
                         }
@@ -1998,17 +2808,17 @@ fun Screen4PatientsAndTasks(
                         
                         Column(modifier = Modifier.weight(1f)) {
                             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                Text(p.name, fontWeight = FontWeight.Bold, fontSize = 12.5.sp)
+                                Text(p.name, fontWeight = FontWeight.Bold, fontSize = 14.sp)
                                 Box(
                                     modifier = Modifier
                                         .background(if (p.urgency == "Alta") Color(0xFFFFEBEE) else Color(0xFFFFF3E0), RoundedCornerShape(6.dp))
                                         .padding(horizontal = 4.dp, vertical = 2.dp)
                                 ) {
-                                    Text(p.urgency, fontSize = 8.sp, color = if (p.urgency == "Alta") Color.Red else Color.DarkGray, fontWeight = FontWeight.Bold)
+                                    Text(p.urgency, fontSize = 11.sp, color = if (p.urgency == "Alta") Color.Red else Color.DarkGray, fontWeight = FontWeight.Bold)
                                 }
                             }
-                            Text("Celular: ${p.phone} • Tratamiento: ${p.treatmentType}", fontSize = 11.sp, color = Color.Gray)
-                            Text("Cita: ${p.appointmentTime}", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
+                            Text("Celular: ${p.phone} • Tratamiento: ${p.treatmentType}", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, fontWeight = FontWeight.Medium)
+                            Text("Cita: ${p.appointmentTime}", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
                         }
                     }
                 }
@@ -2269,7 +3079,7 @@ fun Screen5InventoryAndTreatments(
         Button(
             onClick = { onToggleLowStockAlert(true) },
             modifier = Modifier.fillMaxWidth(),
-            colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.accentColor)
+            colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.secondary)
         ) {
             Text("🔍 Detectar Pendientes de Compra", fontWeight = FontWeight.Bold)
         }
@@ -2395,9 +3205,28 @@ fun Screen6SuggestionsAndSupport(
     suggestionText: String,
     onSuggestionTextChange: (String) -> Unit,
     onSubmitSuggestion: () -> Unit,
+    identity: StudentIdentity?,
+    onUpdateIdentity: (nombre: String, universidad: String, rol: String, codigo: String, fechaVencimiento: String, fotoUrl: String) -> Unit,
+    themeMode: String,
+    onThemeModeChange: (String) -> Unit,
+    aiLevel: String,
+    onAiLevelChange: (String) -> Unit,
+    defaultDurationMinutes: Int,
+    onDefaultDurationMinutesChange: (Int) -> Unit,
+    lowStockThreshold: Int,
+    onLowStockThresholdChange: (Int) -> Unit,
+    onExportBackup: () -> Unit,
+    onImportBackup: () -> Unit,
     onBackToMenu: () -> Unit
 ) {
     val context = LocalContext.current
+    
+    // Local remember states for identity modification
+    var editNombre by remember(identity) { mutableStateOf(identity?.nombre ?: "") }
+    var editUniversidad by remember(identity) { mutableStateOf(identity?.universidad ?: "") }
+    var editRol by remember(identity) { mutableStateOf(identity?.rol ?: "Estudiante") }
+    var editFotoUrl by remember(identity) { mutableStateOf(identity?.fotoUrl ?: "") }
+
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -2419,6 +3248,493 @@ fun Screen6SuggestionsAndSupport(
             )
             TextButton(onClick = onBackToMenu) {
                 Text("← Volver al Menú", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+            }
+        }
+
+        // --- SECCIÓN: MI PERFIL PROFESIONAL (ESTUDIANTE / DOCTORA) ---
+        Card(
+            modifier = Modifier.fillMaxWidth(),
+            border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.secondary),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+        ) {
+            Column(
+                modifier = Modifier.padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("👤", fontSize = 20.sp)
+                    Text(
+                        "Mi Perfil Profesional",
+                        fontWeight = FontWeight.Black,
+                        fontSize = 15.sp,
+                        color = MaterialTheme.colorScheme.secondary
+                    )
+                }
+
+                Text(
+                    "Gestiona tu identidad clínica. Puedes cambiar tu nombre, universidad de procedencia y tu rol actual (estudiante o doctora graduada).",
+                    fontSize = 11.sp,
+                    color = Color.Gray,
+                    lineHeight = 14.sp
+                )
+
+                Spacer(modifier = Modifier.fillMaxWidth().height(1.dp).background(MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)))
+
+                // Nombre
+                OutlinedTextField(
+                    value = editNombre,
+                    onValueChange = { editNombre = it },
+                    label = { Text("Nombre Completo") },
+                    textStyle = TextStyle(fontSize = 13.sp),
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(8.dp)
+                )
+
+                // Universidad
+                OutlinedTextField(
+                    value = editUniversidad,
+                    onValueChange = { editUniversidad = it },
+                    label = { Text("Universidad / Sede") },
+                    textStyle = TextStyle(fontSize = 13.sp),
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(8.dp)
+                )
+
+                // Rol (si está estudiando o si ya es doctora)
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("Rol / Estado actual:", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        listOf("Estudiante" to "🎓 Estudiante", "Doctora" to "👩‍⚕️ Doctora").forEach { (code, label) ->
+                            val isSelected = editRol == code
+                            Button(
+                                onClick = { editRol = code },
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = if (isSelected) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.surfaceVariant
+                                ),
+                                shape = RoundedCornerShape(8.dp),
+                                modifier = Modifier.weight(1f),
+                                contentPadding = PaddingValues(vertical = 4.dp)
+                            ) {
+                                Text(
+                                    label,
+                                    fontSize = 11.sp,
+                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
+                                    color = if (isSelected) MaterialTheme.colorScheme.onSecondary else MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // Fotografía de Perfil (Requirement 4)
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Fotografía de Perfil:", fontWeight = FontWeight.Bold, fontSize = 12.sp, color = MaterialTheme.colorScheme.secondary)
+                    
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        // Profile preview circle
+                        val hasUrl = editFotoUrl.isNotBlank() && (editFotoUrl.startsWith("http://") || editFotoUrl.startsWith("https://"))
+                        val isLocalGenerated = editFotoUrl.contains("img_profile_avatar") || editFotoUrl == "img_profile_avatar_1782968998129"
+
+                        Box(
+                            modifier = Modifier
+                                .size(56.dp)
+                                .clip(CircleShape)
+                                .border(2.dp, MaterialTheme.colorScheme.secondary, CircleShape)
+                                .background(MaterialTheme.colorScheme.surfaceVariant),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            if (hasUrl) {
+                                coil.compose.AsyncImage(
+                                    model = editFotoUrl,
+                                    contentDescription = "Vista previa de foto",
+                                    modifier = Modifier.fillMaxSize(),
+                                    contentScale = ContentScale.Crop
+                                )
+                            } else if (isLocalGenerated) {
+                                Image(
+                                    painter = painterResource(id = R.drawable.img_profile_avatar_1782968998129),
+                                    contentDescription = "Dra. Ilustración",
+                                    modifier = Modifier.fillMaxSize(),
+                                    contentScale = ContentScale.Crop
+                                )
+                            } else {
+                                Text(if (editRol == "Doctora") "👩‍⚕️" else "🎓", fontSize = 28.sp)
+                            }
+                        }
+
+                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text("Carga tu foto pegando un enlace URL o elige nuestro avatar profesional:", fontSize = 10.sp, color = Color.Gray)
+                            
+                            // Horizontal scroll of pre-set avatars
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                // Thumbnail 1: Premium Generated Dentist Vector
+                                Box(
+                                    modifier = Modifier
+                                        .size(38.dp)
+                                        .clip(CircleShape)
+                                        .border(
+                                            2.dp, 
+                                            if (editFotoUrl == "img_profile_avatar_1782968998129" || editFotoUrl.contains("img_profile_avatar")) MaterialTheme.colorScheme.secondary else Color.Transparent, 
+                                            CircleShape
+                                        )
+                                        .clickable { editFotoUrl = "img_profile_avatar_1782968998129" }
+                                ) {
+                                    Image(
+                                        painter = painterResource(id = R.drawable.img_profile_avatar_1782968998129),
+                                        contentDescription = "Avatar Ilustración",
+                                        modifier = Modifier.fillMaxSize(),
+                                        contentScale = ContentScale.Crop
+                                    )
+                                }
+
+                                // Reset to standard emoji Student
+                                Box(
+                                    modifier = Modifier
+                                        .size(38.dp)
+                                        .clip(CircleShape)
+                                        .background(MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.4f))
+                                        .border(
+                                            2.dp, 
+                                            if (editFotoUrl.isBlank() && editRol == "Estudiante") MaterialTheme.colorScheme.secondary else Color.Transparent, 
+                                            CircleShape
+                                        )
+                                        .clickable { editFotoUrl = "" },
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text("🎓", fontSize = 18.sp)
+                                }
+
+                                // Reset to standard emoji Doctor
+                                Box(
+                                    modifier = Modifier
+                                        .size(38.dp)
+                                        .clip(CircleShape)
+                                        .background(MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.4f))
+                                        .border(
+                                            2.dp, 
+                                            if (editFotoUrl.isBlank() && editRol == "Doctora") MaterialTheme.colorScheme.secondary else Color.Transparent, 
+                                            CircleShape
+                                        )
+                                        .clickable { editFotoUrl = "" },
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text("👩‍⚕️", fontSize = 18.sp)
+                                }
+                            }
+                        }
+                    }
+
+                    // Input for pasting arbitrary image URL
+                    OutlinedTextField(
+                        value = editFotoUrl,
+                        onValueChange = { editFotoUrl = it },
+                        label = { Text("O pega una dirección URL de tu foto") },
+                        textStyle = TextStyle(fontSize = 11.sp),
+                        placeholder = { Text("https://example.com/mi-foto.jpg", fontSize = 10.sp) },
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(8.dp),
+                        singleLine = true
+                    )
+                }
+
+                Button(
+                    onClick = {
+                        if (editNombre.isNotBlank() && editUniversidad.isNotBlank()) {
+                            onUpdateIdentity(editNombre, editUniversidad, editRol, identity?.codigo ?: "2026-REG", identity?.fechaVencimiento ?: "12/2028", editFotoUrl)
+                            Toast.makeText(context, "¡Perfil actualizado guardado con éxito!", Toast.LENGTH_SHORT).show()
+                        } else {
+                            Toast.makeText(context, "Por favor completa tu Nombre y Universidad.", Toast.LENGTH_SHORT).show()
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.secondary),
+                    shape = RoundedCornerShape(8.dp)
+                ) {
+                    Text("Guardar Cambios de Perfil", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                }
+            }
+        }
+
+        // --- SECCIÓN: CONFIGURACIONES DE BIG DATA CLÍNICO (SQLite / Room) ---
+        Card(
+            modifier = Modifier.fillMaxWidth(),
+            border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+        ) {
+            Column(
+                modifier = Modifier.padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("⚙️", fontSize = 20.sp)
+                    Text(
+                        "Configuración",
+                        fontWeight = FontWeight.Black,
+                        fontSize = 15.sp,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                }
+
+                Text(
+                    "Personaliza los parámetros de tu base de datos clínica. Las opciones se sincronizan instantáneamente en tu almacenamiento local SQLite.",
+                    fontSize = 11.sp,
+                    color = Color.Gray,
+                    lineHeight = 14.sp
+                )
+
+                Spacer(modifier = Modifier.fillMaxWidth().height(1.dp).background(MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)))
+
+                // 2. Tema
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("🎨 Modo de Tema:", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                        val themeText = when (themeMode) {
+                            "LIGHT" -> "Claro"
+                            "DARK" -> "Oscuro"
+                            else -> "Sistema"
+                        }
+                        Text(themeText, fontWeight = FontWeight.Black, fontSize = 12.sp, color = MaterialTheme.colorScheme.primary)
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        listOf("LIGHT" to "☀️ Claro", "DARK" to "🌙 Oscuro", "SYSTEM" to "🌓 Sistema").forEach { (code, label) ->
+                            val isSelected = themeMode == code
+                            Button(
+                                onClick = { onThemeModeChange(code) },
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant
+                                ),
+                                shape = RoundedCornerShape(8.dp),
+                                modifier = Modifier.weight(1f),
+                                contentPadding = PaddingValues(vertical = 4.dp)
+                            ) {
+                                Text(
+                                    label,
+                                    fontSize = 10.sp,
+                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
+                                    color = if (isSelected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.fillMaxWidth().height(1.dp).background(MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)))
+
+                // 3. AI Assistant Level (Gemini Mode)
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("🤖 Nivel de Asistente IA:", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                        Text(aiLevel, fontWeight = FontWeight.Black, fontSize = 12.sp, color = MaterialTheme.colorScheme.primary)
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        listOf("Alta", "Media", "Desactivado").forEach { level ->
+                            val isSelected = aiLevel == level
+                            Button(
+                                onClick = { onAiLevelChange(level) },
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant
+                                ),
+                                shape = RoundedCornerShape(8.dp),
+                                modifier = Modifier.weight(1f),
+                                contentPadding = PaddingValues(vertical = 4.dp)
+                            ) {
+                                Text(
+                                    level,
+                                    fontSize = 11.sp,
+                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
+                                    color = if (isSelected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.fillMaxWidth().height(1.dp).background(MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)))
+
+                // 4. Duración de citas
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("⏰ Duración de Citas por Defecto:", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                        Text("$defaultDurationMinutes min", fontWeight = FontWeight.Black, fontSize = 12.sp, color = MaterialTheme.colorScheme.primary)
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        listOf(30, 60, 120).forEach { mins ->
+                            val isSelected = defaultDurationMinutes == mins
+                            val label = when (mins) {
+                                30 -> "30 min"
+                                60 -> "60 min"
+                                else -> "120 min"
+                            }
+                            Button(
+                                onClick = { onDefaultDurationMinutesChange(mins) },
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant
+                                ),
+                                shape = RoundedCornerShape(8.dp),
+                                modifier = Modifier.weight(1f),
+                                contentPadding = PaddingValues(vertical = 4.dp)
+                            ) {
+                                Text(
+                                    label,
+                                    fontSize = 11.sp,
+                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
+                                    color = if (isSelected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.fillMaxWidth().height(1.dp).background(MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)))
+
+                // 5. Alerta de Stock Bajo
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("🚨 Umbral Alerta Stock Bajo:", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                        Text("< $lowStockThreshold unidades", fontWeight = FontWeight.Black, fontSize = 12.sp, color = Color.Red)
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        listOf(2, 3, 5, 10).forEach { limit ->
+                            val isSelected = lowStockThreshold == limit
+                            Button(
+                                onClick = { onLowStockThresholdChange(limit) },
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant
+                                ),
+                                shape = RoundedCornerShape(8.dp),
+                                modifier = Modifier.weight(1f),
+                                contentPadding = PaddingValues(vertical = 4.dp)
+                            ) {
+                                Text(
+                                    "$limit unid",
+                                    fontSize = 11.sp,
+                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
+                                    color = if (isSelected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // --- SECCIÓN: COPIA DE SEGURIDAD (BACKUP & RESTORE JSON) ---
+        Card(
+            modifier = Modifier.fillMaxWidth().testTag("backup_restore_card"),
+            border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.secondary),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+        ) {
+            Column(
+                modifier = Modifier.padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("💾", fontSize = 20.sp)
+                    Text(
+                        "Copia de Seguridad y Restauración",
+                        fontWeight = FontWeight.Black,
+                        fontSize = 15.sp,
+                        color = MaterialTheme.colorScheme.secondary
+                    )
+                }
+
+                Text(
+                    "Exporta o importa tus datos de Checklist Dent como un archivo JSON. Esto te permite respaldar tus agendas, checklists, pacientes registrados, tareas locales y preferencias de configuración para restaurarlos en cualquier momento.",
+                    fontSize = 11.sp,
+                    color = Color.Gray,
+                    lineHeight = 14.sp
+                )
+
+                Spacer(modifier = Modifier.fillMaxWidth().height(1.dp).background(MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)))
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    // Export Button
+                    Button(
+                        onClick = onExportBackup,
+                        colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.secondary),
+                        shape = RoundedCornerShape(8.dp),
+                        modifier = Modifier.weight(1f).testTag("export_backup_button")
+                    ) {
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Share, 
+                                contentDescription = "Exportar",
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Text("Exportar JSON", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                        }
+                    }
+
+                    // Import Button
+                    Button(
+                        onClick = onImportBackup,
+                        colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.secondaryContainer),
+                        shape = RoundedCornerShape(8.dp),
+                        modifier = Modifier.weight(1f).testTag("import_backup_button")
+                    ) {
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Refresh, 
+                                contentDescription = "Importar",
+                                tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Text(
+                                "Importar JSON", 
+                                fontSize = 11.sp, 
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer
+                            )
+                        }
+                    }
+                }
             }
         }
 
@@ -2542,6 +3858,100 @@ fun Screen6SuggestionsAndSupport(
     }
 }
 
-// Custom theme extension property color
-val ColorScheme.accentColor: Color
-    get() = Color(0xFF00BFA5)
+@Composable
+fun DentalLogo(modifier: Modifier = Modifier) {
+    Box(
+        modifier = modifier
+            .background(
+                brush = Brush.radialGradient(
+                    colors = listOf(
+                        MaterialTheme.colorScheme.primaryContainer,
+                        MaterialTheme.colorScheme.primary.copy(alpha = 0.15f)
+                    )
+                ),
+                shape = RoundedCornerShape(24.dp)
+            )
+            .border(
+                width = 2.dp,
+                brush = Brush.linearGradient(
+                    colors = listOf(
+                        MaterialTheme.colorScheme.primary,
+                        MaterialTheme.colorScheme.secondary
+                    )
+                ),
+                shape = RoundedCornerShape(24.dp)
+            )
+            .padding(16.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val width = size.width
+            val height = size.height
+            
+            // Draw a beautiful tooth shape using Bezier curves
+            val path = androidx.compose.ui.graphics.Path().apply {
+                // Top left crown cusp
+                moveTo(width * 0.3f, height * 0.15f)
+                cubicTo(width * 0.15f, height * 0.1f, width * 0.1f, height * 0.35f, width * 0.2f, height * 0.55f)
+                // Left root
+                cubicTo(width * 0.25f, height * 0.7f, width * 0.3f, height * 0.9f, width * 0.35f, height * 0.9f)
+                cubicTo(width * 0.4f, height * 0.9f, width * 0.42f, height * 0.75f, width * 0.5f, height * 0.6f)
+                // Right root
+                cubicTo(width * 0.58f, height * 0.75f, width * 0.6f, height * 0.9f, width * 0.65f, height * 0.9f)
+                cubicTo(width * 0.7f, height * 0.9f, width * 0.75f, height * 0.7f, width * 0.8f, height * 0.55f)
+                // Top right crown cusp
+                cubicTo(width * 0.9f, height * 0.35f, width * 0.85f, height * 0.1f, width * 0.7f, height * 0.15f)
+                // Middle groove indent
+                cubicTo(width * 0.6f, height * 0.22f, width * 0.40f, height * 0.22f, width * 0.3f, height * 0.15f)
+                close()
+            }
+            
+            drawPath(
+                path = path,
+                brush = Brush.linearGradient(
+                    colors = listOf(
+                        Color(0xFF64B5F6), // Sky blue
+                        Color(0xFF2196F3)  // Deep blue
+                    )
+                )
+            )
+            
+            // Draw tooth highlight shine
+            val highlightPath = androidx.compose.ui.graphics.Path().apply {
+                moveTo(width * 0.25f, height * 0.25f)
+                cubicTo(width * 0.22f, height * 0.2f, width * 0.3f, height * 0.3f, width * 0.35f, height * 0.35f)
+                cubicTo(width * 0.32f, height * 0.38f, width * 0.24f, height * 0.28f, width * 0.25f, height * 0.25f)
+                close()
+            }
+            drawPath(
+                path = highlightPath,
+                color = Color.White.copy(alpha = 0.6f)
+            )
+            
+            // Draw an overlay green "checkmark" on the bottom right corner representing "Checklist"
+            // Let's draw checkmark badge circle
+            drawCircle(
+                color = Color(0xFF4CAF50),
+                radius = width * 0.18f,
+                center = Offset(width * 0.8f, height * 0.8f)
+            )
+            
+            // Draw checkmark lines
+            val checkPath = androidx.compose.ui.graphics.Path().apply {
+                moveTo(width * 0.72f, height * 0.8f)
+                lineTo(width * 0.78f, height * 0.86f)
+                lineTo(width * 0.88f, height * 0.72f)
+            }
+            drawPath(
+                path = checkPath,
+                color = Color.White,
+                style = androidx.compose.ui.graphics.drawscope.Stroke(
+                    width = width * 0.05f,
+                    cap = androidx.compose.ui.graphics.StrokeCap.Round,
+                    join = androidx.compose.ui.graphics.StrokeJoin.Round
+                )
+            )
+        }
+    }
+}
+

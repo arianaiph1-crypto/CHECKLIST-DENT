@@ -9,6 +9,14 @@ class DentalRepository(private val dentalDao: DentalDao) {
     val allTreatmentMaterials: Flow<List<TreatmentMaterial>> = dentalDao.getAllTreatmentMaterials()
     val distinctTreatments: Flow<List<String>> = dentalDao.getDistinctTreatments()
     val studentIdentity: Flow<StudentIdentity?> = dentalDao.getStudentIdentity()
+    val userPreference: Flow<UserPreference?> = dentalDao.getUserPreference()
+    val allChecklistItems: Flow<List<ChecklistItem>> = dentalDao.getAllChecklistItems()
+
+    suspend fun getUserPreferenceOnce(): UserPreference? = dentalDao.getUserPreferenceOnce()
+
+    suspend fun updateUserPreference(preference: UserPreference) {
+        dentalDao.insertOrUpdateUserPreference(preference)
+    }
 
     suspend fun getAllEventsList(): List<Event> = dentalDao.getAllEventsList()
 
@@ -79,6 +87,55 @@ class DentalRepository(private val dentalDao: DentalDao) {
         dentalDao.insertOrUpdateStudentIdentity(identity)
     }
 
+    // --- Patient Records (Citas & Datos de Pacientes) ---
+    val allPatientRecords: Flow<List<PatientRecord>> = dentalDao.getAllPatientRecords()
+
+    suspend fun insertPatientRecord(record: PatientRecord): Long = dentalDao.insertPatientRecord(record)
+
+    suspend fun updatePatientRecord(record: PatientRecord) = dentalDao.updatePatientRecord(record)
+
+    suspend fun deletePatientRecord(record: PatientRecord) = dentalDao.deletePatientRecord(record)
+
+    // --- Local Tasks (Tareas Clínicas) ---
+    val allLocalTasks: Flow<List<LocalTask>> = dentalDao.getAllLocalTasks()
+
+    suspend fun insertLocalTask(task: LocalTask): Long = dentalDao.insertLocalTask(task)
+
+    suspend fun updateLocalTask(task: LocalTask) = dentalDao.updateLocalTask(task)
+
+    suspend fun deleteLocalTask(task: LocalTask) = dentalDao.deleteLocalTask(task)
+
+    // --- Backup & Restore ---
+    suspend fun getAllChecklistItemsList(): List<ChecklistItem> = dentalDao.getAllChecklistItemsList()
+    suspend fun getAllTreatmentMaterialsList(): List<TreatmentMaterial> = dentalDao.getAllTreatmentMaterialsList()
+    suspend fun getAllPatientRecordsList(): List<PatientRecord> = dentalDao.getAllPatientRecordsList()
+    suspend fun getAllLocalTasksList(): List<LocalTask> = dentalDao.getAllLocalTasksList()
+    suspend fun getStudentIdentityOnce(): StudentIdentity? = dentalDao.getStudentIdentityOnce(1)
+
+    suspend fun restoreBackup(
+        events: List<Event>,
+        treatmentMaterials: List<TreatmentMaterial>,
+        checklistItems: List<ChecklistItem>,
+        identity: StudentIdentity?,
+        preferences: UserPreference?,
+        patientRecords: List<PatientRecord>,
+        localTasks: List<LocalTask>
+    ) {
+        dentalDao.clearAllEvents()
+        dentalDao.clearAllTreatmentMaterials()
+        dentalDao.clearAllChecklistItems()
+        dentalDao.clearAllPatientRecords()
+        dentalDao.clearAllLocalTasks()
+
+        if (events.isNotEmpty()) dentalDao.insertEvents(events)
+        if (treatmentMaterials.isNotEmpty()) dentalDao.insertTreatmentMaterials(treatmentMaterials)
+        if (checklistItems.isNotEmpty()) dentalDao.insertChecklistItems(checklistItems)
+        if (patientRecords.isNotEmpty()) dentalDao.insertPatientRecords(patientRecords)
+        if (localTasks.isNotEmpty()) dentalDao.insertLocalTasks(localTasks)
+        if (identity != null) dentalDao.insertOrUpdateStudentIdentity(identity)
+        if (preferences != null) dentalDao.insertOrUpdateUserPreference(preferences)
+    }
+
     // --- Initial Config Prep / Defaults ---
 
     suspend fun prepopulateDefaultsIfEmpty() {
@@ -138,6 +195,23 @@ class DentalRepository(private val dentalDao: DentalDao) {
             )
         }
 
+        // Check if user preferences exist, if not, save a default template
+        val currentPrefs = dentalDao.getUserPreferenceOnce(1)
+        if (currentPrefs == null) {
+            dentalDao.insertOrUpdateUserPreference(
+                UserPreference(
+                    id = 1,
+                    themeMode = "LIGHT",
+                    appLanguage = "ES",
+                    aiLevel = "Alta",
+                    defaultDurationMinutes = 60,
+                    lowStockThreshold = 3,
+                    connectedGoogleEmail = "",
+                    connectedPhone = ""
+                )
+            )
+        }
+
         // Seed a sample event if calendar is empty
         val currentEvents = dentalDao.getAllEventsList()
         if (currentEvents.isEmpty()) {
@@ -164,6 +238,49 @@ class DentalRepository(private val dentalDao: DentalDao) {
                 )
             }
             dentalDao.insertChecklistItems(items)
+        }
+
+        // Seed default patient records if empty
+        val currentPatients = dentalDao.getAllPatientRecords().firstOrNull() ?: emptyList()
+        if (currentPatients.isEmpty()) {
+            val p1 = PatientRecord(
+                name = "Juan Gómez",
+                phone = "987-654-321",
+                treatmentType = "Endodoncia",
+                appointmentTime = "Lunes 09:00 AM",
+                urgency = "Alta",
+                observations = "Presenta dolor agudo en primer molar superior. Requiere aislamiento absoluto."
+            )
+            val p2 = PatientRecord(
+                name = "Clara Montes",
+                phone = "911-223-344",
+                treatmentType = "Ortodoncia",
+                appointmentTime = "Martes 11:30 AM",
+                urgency = "Media",
+                observations = "Control mensual de brackets metálicos. Ajuste de ligaduras."
+            )
+            val p3 = PatientRecord(
+                name = "Roberto Díaz",
+                phone = "955-443-882",
+                treatmentType = "Cirugía Bucal",
+                appointmentTime = "Jueves 03:00 PM",
+                urgency = "Alta",
+                observations = "Extracción indicada de terceras molares retenidas. Revisar radiografía panorámica."
+            )
+            dentalDao.insertPatientRecord(p1)
+            dentalDao.insertPatientRecord(p2)
+            dentalDao.insertPatientRecord(p3)
+        }
+
+        // Seed default local tasks if empty
+        val currentTasks = dentalDao.getAllLocalTasks().firstOrNull() ?: emptyList()
+        if (currentTasks.isEmpty()) {
+            val t1 = LocalTask(title = "Esterilizar el kit de exploración básico", isCompleted = false, dayName = "Lunes")
+            val t2 = LocalTask(title = "Confirmar asistencia del paciente Juan Gómez", isCompleted = true, dayName = "Lunes")
+            val t3 = LocalTask(title = "Subir notas de operatoria dental a la intranet", isCompleted = false, dayName = "Martes")
+            dentalDao.insertLocalTask(t1)
+            dentalDao.insertLocalTask(t2)
+            dentalDao.insertLocalTask(t3)
         }
     }
 }

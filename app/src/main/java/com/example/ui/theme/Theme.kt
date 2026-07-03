@@ -18,7 +18,8 @@ private val DarkColorScheme =
     background = DentalDarkBackground,
     surface = DentalDarkSurface,
     onBackground = DentalDarkOnSurface,
-    onSurface = DentalDarkOnSurface
+    onSurface = DentalDarkOnSurface,
+    onSurfaceVariant = Color(0xFFB0BEC5)
   )
 
 private val LightColorScheme =
@@ -29,6 +30,7 @@ private val LightColorScheme =
     surface = Color.White,
     onBackground = Color(0xFF003730),
     onSurface = Color(0xFF003730),
+    onSurfaceVariant = Color(0xFF37474F)
   )
 
 @Composable

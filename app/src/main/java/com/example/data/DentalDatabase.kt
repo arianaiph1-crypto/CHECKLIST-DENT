@@ -10,9 +10,12 @@ import androidx.room.RoomDatabase
         Event::class,
         TreatmentMaterial::class,
         ChecklistItem::class,
-        StudentIdentity::class
+        StudentIdentity::class,
+        UserPreference::class,
+        PatientRecord::class,
+        LocalTask::class
     ],
-    version = 2,
+    version = 5,
     exportSchema = false
 )
 abstract class DentalDatabase : RoomDatabase() {

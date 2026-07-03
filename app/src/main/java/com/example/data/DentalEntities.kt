@@ -40,5 +40,40 @@ data class StudentIdentity(
     val universidad: String = "",
     val codigo: String = "",
     val fechaVencimiento: String = "",
-    val fotoUrl: String = ""
+    val fotoUrl: String = "",
+    val rol: String = "Estudiante" // "Estudiante" o "Doctora"
+)
+
+@Entity(tableName = "user_preferences")
+data class UserPreference(
+    @PrimaryKey val id: Int = 1,
+    val themeMode: String = "LIGHT",
+    val appLanguage: String = "ES",
+    val aiLevel: String = "Alta", // Alta, Media, Desactivado
+    val defaultDurationMinutes: Int = 60,
+    val lowStockThreshold: Int = 3,
+    val connectedGoogleEmail: String = "",
+    val connectedPhone: String = "",
+    val lastSyncTimestamp: Long = 0L
+)
+
+@Entity(tableName = "patient_records")
+data class PatientRecord(
+    @PrimaryKey(autoGenerate = true) val id: Int = 0,
+    val name: String = "",
+    val phone: String = "",
+    val treatmentType: String = "",
+    val appointmentTime: String = "",
+    val urgency: String = "Media", // "Alta", "Media", "Baja"
+    val observations: String = "",
+    val isCompleted: Boolean = false
+)
+
+@Entity(tableName = "local_tasks")
+data class LocalTask(
+    @PrimaryKey(autoGenerate = true) val id: Int = 0,
+    val title: String = "",
+    val isCompleted: Boolean = false,
+    val dayName: String = "", // "Lunes", "Martes", etc. to associate with calendar day!
+    val notes: String = ""
 )
